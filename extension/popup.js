@@ -95,9 +95,15 @@ document.addEventListener('DOMContentLoaded', () => {
         ...cur,
         enabled,
         auto: enabled ? Boolean(cur.auto) : false,
+        autoOwner: enabled ? cur.autoOwner || '' : '',
+        writer: 'popup',
         updatedAt: Date.now(),
       };
       chrome.storage.local.set({ [STORAGE_KEY]: next }, () => {
+        if (chrome.runtime.lastError) {
+          hint.textContent = `儲存失敗：${chrome.runtime.lastError.message}`;
+          return;
+        }
         renderPopupState(next);
         hint.textContent = enabled
           ? '已啟用擴充功能，全部 Threads 分頁已立即顯示工作台。'
@@ -110,8 +116,12 @@ document.addEventListener('DOMContentLoaded', () => {
     const hint = document.getElementById('status-hint');
     chrome.storage.local.get([STORAGE_KEY], (items) => {
       const cur = items?.[STORAGE_KEY] || {};
-      const next = { ...cur, auto: false, updatedAt: Date.now() };
+      const next = { ...cur, auto: false, autoOwner: '', writer: 'popup', updatedAt: Date.now() };
       chrome.storage.local.set({ [STORAGE_KEY]: next }, () => {
+        if (chrome.runtime.lastError) {
+          hint.textContent = `儲存失敗：${chrome.runtime.lastError.message}`;
+          return;
+        }
         renderPopupState(next);
         hint.textContent = '已緊急停止全部 Threads 分頁的自動連續模式。';
       });

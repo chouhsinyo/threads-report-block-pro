@@ -460,6 +460,8 @@
       autoMatchReason: false,
       stepMode: false,
       auto: false,
+      autoOwner: '',
+      writer: '',
       autoBlockOnly: true,
       cooldownMinSec: DEFAULT_COOLDOWN_MIN_SEC,
       cooldownMaxSec: DEFAULT_COOLDOWN_MAX_SEC,
@@ -562,6 +564,8 @@
       autoMatchReason: Boolean(raw.autoMatchReason),
       stepMode: typeof raw.stepMode === 'boolean' ? raw.stepMode : base.stepMode,
       auto: enabled && typeof raw.auto === 'boolean' ? raw.auto : false,
+      autoOwner: typeof raw.autoOwner === 'string' ? raw.autoOwner.slice(0, 64) : '',
+      writer: typeof raw.writer === 'string' ? raw.writer.slice(0, 64) : '',
       autoBlockOnly: typeof raw.autoBlockOnly === 'boolean' ? raw.autoBlockOnly : base.autoBlockOnly,
       cooldownMinSec,
       cooldownMaxSec,
@@ -953,6 +957,26 @@
   const HAS_CHROME_STORAGE =
     typeof chrome !== 'undefined' && Boolean(chrome.storage && chrome.storage.local);
 
+  // WRITER_ID: identifies this script instance's own storage writes (echo filtering).
+  // TAB_ID: survives same-tab reloads (sessionStorage is per tab) so auto mode stays bound to one tab.
+  const newId = () =>
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+  const WRITER_ID = newId();
+  const TAB_ID = (() => {
+    try {
+      let id = sessionStorage.getItem('trb_pro_tab_id');
+      if (!id) {
+        id = newId();
+        sessionStorage.setItem('trb_pro_tab_id', id);
+      }
+      return id;
+    } catch {
+      return WRITER_ID;
+    }
+  })();
+
   let extCachedState = null;
   let storageHydrated = HAS_GM || !HAS_CHROME_STORAGE;
 
@@ -986,13 +1010,42 @@
     } else if (HAS_CHROME_STORAGE) {
       extCachedState = nextState;
       try {
-        chrome.storage.local.set({ [STORAGE_KEY]: nextState });
-      } catch {}
+        chrome.storage.local.set({ [STORAGE_KEY]: nextState }, () => {
+          const err = chrome.runtime && chrome.runtime.lastError;
+          if (err) reportStorageError(err.message);
+        });
+      } catch (e) {
+        // Typically "Extension context invalidated" after the extension was updated/reloaded
+        reportStorageError(e && e.message ? e.message : String(e));
+      }
     } else {
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(nextState));
-      } catch {}
+      } catch (e) {
+        reportStorageError(e && e.message ? e.message : String(e));
+      }
     }
+  }
+
+  let storageErrorReported = false;
+  function reportStorageError(detail) {
+    console.error('[threads-report-block-pro] storage write failed:', detail);
+    // Never keep automating with state we cannot persist or receive stop signals for
+    let wasRunning = Boolean(state && state.auto);
+    try {
+      wasRunning = wasRunning || busy;
+    } catch {} // busy may still be in TDZ during early init
+    if (state) state.auto = false;
+    if (wasRunning) {
+      try {
+        requestAbort();
+      } catch {} // abort token may not be initialised yet during early init
+    }
+    if (storageErrorReported) return;
+    storageErrorReported = true;
+    try {
+      msg(`儲存失敗，已停止自動模式並中止操作：${detail}（請重新整理頁面）`, 'err');
+    } catch {}
   }
 
   let state = readStoredState();
@@ -1002,7 +1055,7 @@
     if (!storageHydrated && !replace) {
       if (typeof mutator === 'function') {
         const next = mutator(state) || state;
-        state = migrateState({ ...next, updatedAt: Date.now() });
+        state = migrateState({ ...next, updatedAt: Date.now(), writer: WRITER_ID });
       }
       return state;
     }
@@ -1010,9 +1063,9 @@
     if (typeof mutator === 'function') {
       const base = replace ? state : mergeState(state, readStoredState());
       const next = mutator(base) || base;
-      state = migrateState({ ...next, updatedAt: Date.now() });
+      state = migrateState({ ...next, updatedAt: Date.now(), writer: WRITER_ID });
     } else {
-      state = migrateState({ ...state, updatedAt: Date.now() });
+      state = migrateState({ ...state, updatedAt: Date.now(), writer: WRITER_ID });
     }
     writeStoredState(state);
     return state;
@@ -1048,6 +1101,12 @@
   } else if (HAS_CHROME_STORAGE) {
     // 首次非同步還原：直接採用儲存中的權威資料（不再被 defaultState 覆蓋）
     chrome.storage.local.get([STORAGE_KEY, ...LEGACY_STORAGE_KEYS], (items) => {
+      const readErr = chrome.runtime && chrome.runtime.lastError;
+      if (readErr) {
+        // Fail loud: stay hidden/unhydrated rather than overwrite saved data with defaults
+        console.error('[threads-report-block-pro] storage read failed:', readErr.message);
+        return;
+      }
       const found = items?.[STORAGE_KEY] || LEGACY_STORAGE_KEYS.map((k) => items?.[k]).find(Boolean);
       storageHydrated = true;
       if (found) {
@@ -1055,7 +1114,7 @@
         extCachedState = migrated;
         state = migrated;
         if (!items?.[STORAGE_KEY]) {
-          chrome.storage.local.set({ [STORAGE_KEY]: state });
+          writeStoredState(state);
         }
       } else {
         extCachedState = state;
@@ -1070,9 +1129,15 @@
         const newVal = changes[STORAGE_KEY].newValue;
         if (!newVal) return;
         const remote = migrateState(newVal);
+        // 忽略自己寫入的回音：舊的回音不應把較新的記憶體狀態倒退
+        if (remote.writer === WRITER_ID) return;
         extCachedState = remote;
-        // 遠端分頁或 Popup 更新（例如開關啟用/停用、緊急停止自動模式、刪除佇列）直接同步為最新權威值
-        if ((remote.updatedAt || 0) >= (state.updatedAt || 0) || remote.auto === false || remote.enabled !== state.enabled) {
+        // 遠端分頁或 Popup 更新：較新者直接同步；較舊但帶有停止／開關訊號者也立即套用（安全優先）
+        if (
+          (remote.updatedAt || 0) >= (state.updatedAt || 0) ||
+          (state.auto && !remote.auto) ||
+          remote.enabled !== state.enabled
+        ) {
           onExternalStateSync(remote);
         }
       });
@@ -2888,6 +2953,7 @@
     saveState((s) => ({
       ...s,
       auto: on,
+      autoOwner: on ? TAB_ID : '',
       consecutiveFailures: on ? 0 : s.consecutiveFailures,
     }), { replace: true });
     addLog(on ? '開啟自動連續模式' : `停止自動連續模式${reasonMsg ? `（${reasonMsg}）` : ''}`, on ? 'info' : 'warn');
@@ -3185,6 +3251,8 @@
     }
 
     if (!state.auto) return;
+    // Only the tab that switched auto mode on automates; other tabs stay passive
+    if (state.autoOwner && state.autoOwner !== TAB_ID) return;
 
     if (pState === 'own_profile' || isWhitelisted(h, state.whitelist)) {
       msg(pState === 'own_profile' ? '本人帳號已自動跳過…' : `@${h} 在白名單中，自動跳過…`, 'info');

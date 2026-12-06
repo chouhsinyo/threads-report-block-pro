@@ -542,3 +542,20 @@ test('runReportBlockAttempts stops immediately on fatal errors and surfaces the 
     /progress object is required/
   );
 });
+
+test('migrateState keeps autoOwner/writer strings and drops invalid ones', () => {
+  const s = core.migrateState({ auto: true, autoOwner: 'tab-1', writer: 'popup' });
+  assert.equal(s.autoOwner, 'tab-1');
+  assert.equal(s.writer, 'popup');
+  const bad = core.migrateState({ autoOwner: 42, writer: { x: 1 } });
+  assert.equal(bad.autoOwner, '');
+  assert.equal(bad.writer, '');
+  assert.equal(core.defaultState().autoOwner, '');
+});
+
+test('popup writes are tagged as popup so tabs never treat them as their own echo', () => {
+  const src = fs.readFileSync(path.resolve(__dirname, '..', 'extension', 'popup.js'), 'utf8');
+  const sets = src.match(/const next = \{[\s\S]*?\};/g) || [];
+  assert.equal(sets.length, 2);
+  for (const block of sets) assert.match(block, /writer: 'popup'/);
+});
