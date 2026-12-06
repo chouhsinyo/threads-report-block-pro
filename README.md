@@ -22,16 +22,18 @@
 <a id="繁體中文"></a>
 ## 繁體中文
 
-全新設計的 Threads 網頁版封鎖與檢舉輔助瀏覽器擴充功能（`v2.2.2`，Manifest V3，適用 Chrome / Edge / Brave，**預設為只封鎖模式**，需要時亦可一鍵檢舉＋封鎖）。
+全新設計的 Threads 網頁版封鎖與檢舉輔助瀏覽器擴充功能（**最新版本：`v2.2.3`**，Manifest V3，適用 Chrome / Edge / Brave，**預設為只封鎖模式**，需要時亦可一鍵檢舉＋封鎖）。
 
 > 本專案基於 [davidberger1210/threads-report-block](https://github.com/davidberger1210/threads-report-block)（MIT License）全面重構並獨立維護。
 
-### 下載與安裝（下載 ZIP 後 30 秒載入）
+### 📦 最新版本下載（`v2.2.3` — 30 秒完成安裝）
 
-- **直接下載最新版擴充功能套件（ZIP）**：  
-  👉 **[下載 threads-report-block-pro-extension.zip（最新版本）](https://github.com/chouhsinyo/threads-report-block-pro/releases/latest/download/threads-report-block-pro-extension.zip)**
-- **查看所有歷史版本**：  
-  👉 **[GitHub Releases 發布頁面](https://github.com/chouhsinyo/threads-report-block-pro/releases)**
+| 項目 | 下載連結 | 說明 |
+|---|---|---|
+| **Chrome / Edge / Brave 擴充功能（永遠最新）** | 👉 **[下載 threads-report-block-pro-extension.zip](https://github.com/chouhsinyo/threads-report-block-pro/releases/latest/download/threads-report-block-pro-extension.zip)** | 推薦：直接指向最新 Release ZIP |
+| **指定版本 `v2.2.3` 套件** | 👉 **[下載 threads-report-block-pro-v2.2.3.zip](https://github.com/chouhsinyo/threads-report-block-pro/releases/download/v2.2.3/threads-report-block-pro-v2.2.3.zip)** | 含完整安全審查與穩定性修正（9 項） |
+| **Tampermonkey 油猴腳本** | 👉 **[安裝 threads-report-block-pro.user.js](https://github.com/chouhsinyo/threads-report-block-pro/raw/main/threads-report-block-pro.user.js)** | 單檔安裝，支援自動更新 |
+| **所有歷史版本 & 更新紀錄** | 👉 **[GitHub Releases 發布頁面](https://github.com/chouhsinyo/threads-report-block-pro/releases)** ｜ **[審查報告與修正紀錄](./docs/CODE_REVIEW_AND_FIXES.md)** | 含完整中英文審查報告與驗證過程 |
 
 **載入步驟**：
 1. 點上方連結下載 `threads-report-block-pro-extension.zip` 並解壓縮成一個資料夾。
@@ -40,6 +42,18 @@
 4. 打開 <https://www.threads.com/>，右下角就會出現浮動工作台；點擊瀏覽器右上角擴充功能圖示可**隨時一鍵開關啟用／停用**（免重整頁面，圖示自動顯示 `OFF` / `AUTO` 徽章）。
 
 > 本套件已完全符合 Chrome Web Store / Edge Add-ons 審核規範，上架參考文件見 [STORE_LISTING.md](./STORE_LISTING.md) 與 [PRIVACY.md](./PRIVACY.md)。
+
+---
+
+### 🛡️ `v2.2.3` 程式碼審查與可靠性強化摘要
+
+完整中英文審查報告、改動過程與驗證結果請見 👉 **[docs/CODE_REVIEW_AND_FIXES.md](./docs/CODE_REVIEW_AND_FIXES.md)**：
+
+- **重試不再重送檢舉**：檢舉成功後若封鎖驗證失敗，重試僅重跑封鎖流程，絕不重複送出檢舉。
+- **跨分頁自動模式互斥鎖**：新增跨分頁 `autoLock`（90 秒 TTL＋心跳續約＋離頁釋放），杜絕多分頁同時搶跑或重複操作同一帳號。
+- **失敗計入冷卻與每小時上限**：失敗時同樣更新冷卻時間與每小時次數，避免 Threads 改版或語言不支援時連續快速操作。
+- **即時中止與防誤觸**：停用擴充、`Esc` 或換頁會立即中斷進行中的點擊與等待；單鍵 `R`/`B` 改為 **2.5 秒內連按兩次確認**。
+- **備份與同步強化**：局部白名單備份不再清空既有佇列與紀錄；`storage.onChanged` 過濾自身較舊寫入回音；儲存寫入失敗主動提示；CI 先跑 `npm run check:sync` 檢查產物同步。
 
 ---
 
@@ -53,7 +67,7 @@
 2. **高成功率自動化引擎**
    - **信心分數 4 層選單定位**：綜合「粉絲同行最右側」、「`aria-label` 更多標籤」、「3 圓點 SVG 幾何特徵」評分定位 `⋯` 按鈕，並明確排除 IG 連結、通知鈴鐺與分享鈕，徹底防誤點。
    - **狀態機檢舉精靈**：動態辨識最上層 Dialog 畫面，自動適應 Meta A/B Test（跳過中間頁、守則說明頁、radio＋下一步、成功頁直接封鎖捷徑），並自動過濾零寬字元與標點差異。
-   - **自動重試與封鎖驗證**：單次暫時性失敗自動清理殘留視窗並以合成事件重試；封鎖後嚴格驗證頂部出現「解除封鎖 / Unblock」，絕不掃描貼文內容避免誤判。
+   - **自動重試與封鎖驗證**：單次暫時性失敗自動清理殘留視窗並以合成事件重試（若檢舉已完成僅重試封鎖）；封鎖後嚴格驗證頂部出現「解除封鎖 / Unblock」，絕不掃描貼文內容避免誤判。
    - **高效能零卡頓**：先以廉價純文字預篩再檢查可見度，搭配 Chrome 原生 Navigation API 做到 0ms SPA 換頁偵測。
 
 3. **全新 Shadow DOM 雙形態工作台**
@@ -61,39 +75,41 @@
    - **雙形態切換**：收合變身超迷你**懸浮膠囊**（顯示進度＋自動模式呼吸燈）；展開為 **4 分頁工作台（操作 / 佇列 / 風控 / 日誌）**，支援拖曳與視窗縮放自動防跑版。
    - **即時步驟追蹤器與成功率徽章**：即時顯示 `1.開選單 → 2.檢舉 → 3.封鎖 → 4.驗證` 狀態與累計成功率。
    - **逐步確認紅框高亮**：每一步以脈衝紅框標示目標元素，按 `Enter` 確認、`Esc` 取消；清空按鈕採內嵌兩段式確認，不再被原生對話框阻擋。
-   - **完整佇列管理與備份**：一鍵剪貼簿貼上、拖放 `.txt`/`.csv` 匯入、即時搜尋篩選、依備註自動匹配檢舉理由、失敗一鍵重試、CSV 匯出（含 UTF-8 BOM 與公式注入防護）、完整設定 JSON 匯出／還原。
+   - **完整佇列管理與備份**：一鍵剪貼簿貼上、拖放 `.txt`/`.csv` 匯入、即時搜尋篩選、依備註自動匹配檢舉理由、失敗一鍵重試、CSV 匯出（含 UTF-8 BOM 與公式注入防護）、完整／局部設定 JSON 匯出與還原。
 
 4. **多層風控與防誤傷機制**
-   - **隨機冷卻與抖動（Jitter）**：預設每筆 8～14 秒隨機冷卻（強制下限 `>= 5` 秒），點擊間隔隨機浮動。
-   - **限流即時熔斷＋連續失敗熔斷＋每小時上限**：偵測到 Threads 限流提示或連敗達門檻立刻停止；擴充功能工具列 Popup 亦提供**一鍵緊急停止全部 Threads 分頁**。
+   - **隨機冷卻與抖動（Jitter）**：預設每筆 8～14 秒隨機冷卻（強制下限 `>= 5` 秒），點擊間隔隨機浮動，成功與失敗皆計入冷卻與每小時次數。
+   - **跨分頁互斥鎖＋限流熔斷＋連續失敗熔斷**：多分頁不會同時執行；偵測到 Threads 限流提示或連敗達門檻立刻停止；擴充功能工具列 Popup 亦提供**一鍵緊急停止全部 Threads 分頁**。
    - **白名單＋本人帳號自動保護**：自動偵測登入者本人主頁鎖定操作，主頁亦可一鍵「＋白名單」；繁中／簡中／英文三語介面全面支援。
 
 ### 快捷鍵
 
 | 快捷鍵 | 功能 |
 |---|---|
-| `B` | 手動執行「只封鎖」（預設模式，非自動模式） |
-| `R` | 手動執行「檢舉＋封鎖」（非自動模式） |
+| `B`（連按兩次） | 2.5 秒內連按兩次確認執行「只封鎖」（防誤觸，非自動模式） |
+| `R`（連按兩次） | 2.5 秒內連按兩次確認執行「檢舉＋封鎖」（防誤觸，非自動模式） |
 | `J` | 跳到佇列下一個待處理帳號 |
 | `K` | 略過目前帳號並跳下一個 |
 | `Enter` | 逐步模式：確認點擊紅框高亮按鈕 |
-| `Esc` | 取消逐步確認 / 停止抓粉絲 / 立即停止自動模式 |
+| `Esc` | 立即中止進行中的點擊 / 取消逐步確認 / 停止抓粉絲 / 停止自動模式 |
 
 ---
 
 <a id="english"></a>
 ## English
 
-**Threads Report & Block Pro** (`v2.2.2`) is a redesigned, high-reliability Manifest V3 browser extension for Threads web (`threads.com` / `threads.net`), compatible with Chrome, Edge, and Brave. **Defaults safely to Block-Only mode**, with optional one-click Report + Block when needed.
+**Threads Report & Block Pro** (**Latest: `v2.2.3`**) is a redesigned, high-reliability Manifest V3 browser extension for Threads web (`threads.com` / `threads.net`), compatible with Chrome, Edge, and Brave. **Defaults safely to Block-Only mode**, with optional one-click Report + Block when needed.
 
 > Forked & independently rewritten from [davidberger1210/threads-report-block](https://github.com/davidberger1210/threads-report-block) under the MIT License.
 
-### Download & Installation (30-Second Unpacked Setup)
+### 📦 Latest Download (`v2.2.3` — 30-Second Unpacked Setup)
 
-- **Direct Download Latest Extension ZIP**:  
-  👉 **[Download threads-report-block-pro-extension.zip (Latest)](https://github.com/chouhsinyo/threads-report-block-pro/releases/latest/download/threads-report-block-pro-extension.zip)**
-- **All Releases**:  
-  👉 **[GitHub Releases](https://github.com/chouhsinyo/threads-report-block-pro/releases)**
+| Package | Direct Download | Notes |
+|---|---|---|
+| **Chrome / Edge / Brave Extension (Always Latest)** | 👉 **[Download threads-report-block-pro-extension.zip](https://github.com/chouhsinyo/threads-report-block-pro/releases/latest/download/threads-report-block-pro-extension.zip)** | Recommended: always points to the latest release ZIP |
+| **Pinned `v2.2.3` Extension ZIP** | 👉 **[Download threads-report-block-pro-v2.2.3.zip](https://github.com/chouhsinyo/threads-report-block-pro/releases/download/v2.2.3/threads-report-block-pro-v2.2.3.zip)** | Includes all 9 code-review reliability & safety fixes |
+| **Tampermonkey Userscript** | 👉 **[Install threads-report-block-pro.user.js](https://github.com/chouhsinyo/threads-report-block-pro/raw/main/threads-report-block-pro.user.js)** | Single-file install with auto-update |
+| **All Releases & Review Log** | 👉 **[GitHub Releases](https://github.com/chouhsinyo/threads-report-block-pro/releases)** · **[Code Review & Fix Log](./docs/CODE_REVIEW_AND_FIXES.md)** | Full bilingual review report & verification details |
 
 **Steps**:
 1. Download and unzip `threads-report-block-pro-extension.zip` into a folder.
@@ -102,6 +118,18 @@
 4. Visit <https://www.threads.com/> — the floating workbench appears in the bottom-right corner; click the toolbar icon anytime to **toggle the extension ON/OFF instantly** (no page reload required, with live `OFF` / `AUTO` toolbar badge).
 
 > Built strictly for Manifest V3 (`storage` permission only, zero remote code). See [STORE_LISTING.md](./STORE_LISTING.md) and [PRIVACY.md](./PRIVACY.md) for Chrome Web Store / Edge Add-ons publishing details.
+
+---
+
+### 🛡️ `v2.2.3` Code Review & Hardening Summary
+
+See the full bilingual audit report, change log, and test verification in 👉 **[docs/CODE_REVIEW_AND_FIXES.md](./docs/CODE_REVIEW_AND_FIXES.md)**:
+
+- **No duplicate reports on retry**: Once the report wizard succeeds, any subsequent retry only re-attempts blocking/verification.
+- **Cross-tab Auto Mode mutex**: Added a 90s TTL cross-tab `autoLock` (with 15s heartbeat & clean release on `finally`/`pagehide`/`beforeunload`) so multiple tabs never collide.
+- **Failure cooldown & hourly cap**: Both auto-mode and manual failures now count toward cooldowns and hourly safety limits.
+- **Instant abort & double-press hotkeys**: Disabling, `Esc`, or SPA navigation immediately aborts in-flight clicks/waits; `R`/`B` now require a **double-press within 2.5s** to confirm.
+- **Safer backups, storage & CI**: Whitelist-only backup imports preserve existing queues and records; `storage.onChanged` filters stale self-write echoes; storage write errors surface clearly; CI verifies artifact sync (`npm run check:sync`) before building.
 
 ---
 
@@ -115,7 +143,7 @@
 2. **90%+ Reliability Automation Engine**
    - **Confidence-Scored 4-Layer Menu Locator**: Combines followers-row alignment, `aria-label` ("More") matching, and 3-dot SVG geometry while explicitly excluding Instagram links, notification bells, and share icons.
    - **State-Machine Report Wizard**: Dynamically inspects the active dialog to handle Meta A/B variations (skipped steps, guidelines confirmation pages, radio + Next flows, and direct block shortcuts on the thank-you screen) across **Traditional Chinese, Simplified Chinese, and English**.
-   - **Auto-Retry & Strict Verification**: Automatically dismisses stuck overlays and retries transient UI delays; verifies the profile header switches to **Unblock** (never false-positives on bio/post text).
+   - **Auto-Retry & Strict Verification**: Automatically dismisses stuck overlays and retries transient UI delays without re-submitting already completed reports; verifies the profile header switches to **Unblock** (never false-positives on bio/post text).
    - **Zero-Lag SPA Tracking**: Pre-filters DOM nodes via cheap `textContent` checks before layout queries and hooks Chrome's native `Navigation API` for instant route updates.
 
 3. **Redesigned Shadow DOM Workbench UI**
@@ -123,11 +151,11 @@
    - **Dual Mode**: Collapses into a compact floating pill (progress + auto pulse indicator) and expands into a draggable **4-tab glassmorphic workbench (`Control / Queue / Risk / Logs`)**.
    - **Live Stepper & Success-Rate Badge**: Real-time stage indicator (`Menu → Report → Block → Verify`) and live accuracy percentage.
    - **Visual Step Confirmation**: Highlights target buttons on Threads with a pulsing red outline (`Enter` to confirm, `Esc` to cancel); inline two-click clear confirmation with zero native `confirm()` popups.
-   - **Queue Management & Backups**: 1-click clipboard import, `.txt`/`.csv` drag-and-drop, live search/filter, optional auto-reason matching from notes, 1-click retry failed, CSV export (UTF-8 BOM + spreadsheet formula-injection protection), and full JSON backup export/restore.
+   - **Queue Management & Backups**: 1-click clipboard import, `.txt`/`.csv` drag-and-drop, live search/filter, optional auto-reason matching from notes, 1-click retry failed, CSV export (UTF-8 BOM + spreadsheet formula-injection protection), and full/partial JSON backup export & restore.
 
 4. **Account Safety & Anti-Mistake Guards**
-   - **Randomized Cooldown & Jitter**: Default 8–14s random cooldown (hard floor `>= 5s`) plus randomized click intervals.
-   - **Rate-Limit Circuit Breaker & Hourly Cap**: Immediately halts auto mode on rate-limit alerts or consecutive failures; includes a **cross-tab Emergency Stop button** in the Extension Toolbar Popup.
+   - **Randomized Cooldown & Jitter**: Default 8–14s random cooldown (hard floor `>= 5s`) plus randomized click intervals, enforced on both successful and failed attempts.
+   - **Cross-Tab Mutex, Rate-Limit Circuit Breaker & Hourly Cap**: Prevents multi-tab collisions; immediately halts auto mode on rate-limit alerts or consecutive failures; includes a **cross-tab Emergency Stop button** in the Extension Toolbar Popup.
    - **Whitelist & Own-Profile Auto-Lock**: Automatically detects and locks your own profile (`Edit profile` / logged-in handle) plus 1-click "+Whitelist" protection.
    - **100% Local & Private**: Zero telemetry or external requests — see [PRIVACY.md](./PRIVACY.md).
 
@@ -135,12 +163,12 @@
 
 | Key | Action |
 |---|---|
-| `B` | Run **Block Only** on current profile (default mode, manual) |
-| `R` | Run **Report + Block** on current profile (manual) |
+| `B` (press twice) | Press twice within 2.5s to confirm **Block Only** (anti-mistake guard, manual mode) |
+| `R` (press twice) | Press twice within 2.5s to confirm **Report + Block** (anti-mistake guard, manual mode) |
 | `J` | Jump to next pending account in queue |
 | `K` | Mark current account as skipped and move to next |
 | `Enter` | Step mode: confirm clicking the highlighted element |
-| `Esc` | Cancel step prompt / stop follower grab / immediately stop auto mode |
+| `Esc` | Immediately abort in-flight click / cancel step prompt / stop follower grab / stop auto mode |
 
 ---
 
@@ -149,6 +177,9 @@
 Zero external dependencies (Node.js `>= 18`; cross-platform packaging on Linux, macOS, and Windows PowerShell):
 
 ```bash
+# Verify committed extension artifacts match userscript
+npm run check:sync
+
 # Sync extension/content.js & package dist/*.zip
 npm run build:ext
 
