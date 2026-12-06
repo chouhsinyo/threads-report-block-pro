@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Threads 檢舉＋封鎖小幫手 Pro
 // @namespace    chouhsinyo/threads-report-block-pro
-// @version      2.2.3
-// @description  全新設計的 Threads 網頁版封鎖＋檢舉工作台（預設為只封鎖模式）：一鍵開關啟用/停用、Shadow DOM 隔離介面、信心分數選單定位、狀態機檢舉引擎、自動重試與封鎖驗證（目標成功率 90%+）、白名單與本人帳號保護、風控熔斷與多語系支援。
+// @version      2.3.0
+// @description  全新設計的 Threads 網頁版封鎖＋檢舉工作台（預設為只封鎖模式，支援背景分頁持續執行）：一鍵開關啟用/停用、Shadow DOM 隔離介面、信心分數選單定位、狀態機檢舉引擎、自動重試與封鎖驗證（目標成功率 90%+）、白名單與本人帳號保護、風控熔斷與多語系支援。
 // @icon         data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0Ij48ZGVmcz48bGluZWFyR3JhZGllbnQgaWQ9ImJnIiB4MT0iMCIgeTE9IjAiIHgyPSIxIiB5Mj0iMSI+PHN0b3Agb2Zmc2V0PSIwJSIgc3RvcC1jb2xvcj0iIzFmMjIyOCIvPjxzdG9wIG9mZnNldD0iMTAwJSIgc3RvcC1jb2xvcj0iIzExMTIxNiIvPjwvbGluZWFyR3JhZGllbnQ+PGxpbmVhckdyYWRpZW50IGlkPSJzaGllbGQiIHgxPSIwIiB5MT0iMCIgeDI9IjEiIHkyPSIxIj48c3RvcCBvZmZzZXQ9IjAlIiBzdG9wLWNvbG9yPSIjZmY2YjZiIi8+PHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjYzkyYTJhIi8+PC9saW5lYXJHcmFkaWVudD48L2RlZnM+PHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTQiIGZpbGw9InVybCgjYmcpIi8+PHBhdGggZD0iTTMyIDhMNTIgMTZWMzFDNTIgNDQuMiA0My40IDUzLjYgMzIgNTdDMjAuNiA1My42IDEyIDQ0LjIgMTIgMzFWMTZMMzIgOFoiIGZpbGw9InVybCgjc2hpZWxkKSIvPjxjaXJjbGUgY3g9IjMyIiBjeT0iMzEiIHI9IjExIiBmaWxsPSJub25lIiBzdHJva2U9IiNmZmZmZmYiIHN0cm9rZS13aWR0aD0iNC4yIi8+PGxpbmUgeDE9IjI0LjUiIHkxPSIzOC41IiB4Mj0iMzkuNSIgeTI9IjIzLjUiIHN0cm9rZT0iI2ZmZmZmZiIgc3Ryb2tlLXdpZHRoPSI0LjIiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPjwvc3ZnPg==
 // @downloadURL  https://github.com/chouhsinyo/threads-report-block-pro/raw/main/threads-report-block-pro.user.js
 // @updateURL    https://github.com/chouhsinyo/threads-report-block-pro/raw/main/threads-report-block-pro.user.js
@@ -20,7 +20,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '2.2.3';
+  const VERSION = '2.3.0';
   const STORAGE_KEY = 'trb_pro_state_v2';
   const LEGACY_STORAGE_KEYS = ['state_v2', 'state'];
   const MIN_COOLDOWN_SEC = 5;
@@ -130,12 +130,14 @@
 
   const UI_TEXT = {
     followersPattern: /位粉絲|位追蹤者|位粉丝|位关注者|\bfollowers?\b/i,
-    followActionPattern: /^(追蹤|追蹤對方|追蹤中|已追蹤|关注|回关|已关注|follow|follow back|following|requested)$/i,
+    followActionPattern: /^(追蹤|追蹤對方|追蹤中|已追蹤|已要求|已提出要求|已送出要求|关注|回关|已关注|已请求|follow|follow back|following|requested)$/i,
     editProfile: ['編輯個人檔案', '编辑个人主页', '编辑主页', '编辑个人资料', 'Edit profile'],
     moreAriaPattern: /更多|更多選項|更多选项|\bmore\b/i,
     nonMenuAriaPattern: /instagram|通知|鈴鐺|铃铛|分享|轉發|转发|訊息|消息|search|notif|bell|share|message/i,
     report: ['檢舉', '舉報', '举报', 'Report'],
+    reportWithHandlePattern: /^(檢舉|舉報|举报|report)\s+@?[a-z0-9._]+$/i,
     block: ['封鎖', '拉黑', '屏蔽', 'Block'],
+    blockWithHandlePattern: /^(封鎖|拉黑|屏蔽|block)\s+@?[a-z0-9._]+$/i,
     unblock: ['解除封鎖', '取消封鎖', '取消拉黑', '取消屏蔽', 'Unblock'],
     blockedNotice: [
       '你已封鎖',
@@ -239,6 +241,22 @@
       }
     }
     return false;
+  }
+
+  function getBlockActionMatchers() {
+    return [...UI_TEXT.block, UI_TEXT.blockWithHandlePattern];
+  }
+
+  function getReportMenuMatchers() {
+    return [...UI_TEXT.report, ...UI_TEXT.reportProfile, UI_TEXT.reportWithHandlePattern];
+  }
+
+  function matchBlockActionText(text) {
+    return matchUiCandidates(text, getBlockActionMatchers());
+  }
+
+  function matchReportActionText(text) {
+    return matchUiCandidates(text, getReportMenuMatchers());
   }
 
   function normalizeHandle(raw) {
@@ -958,6 +976,8 @@
     escapeHtml,
     normalizeUiText,
     matchUiCandidates,
+    matchBlockActionText,
+    matchReportActionText,
     normalizeHandle,
     resolveReason,
     inferReasonFromNote,
@@ -1123,19 +1143,43 @@
     }), { replace: true });
   }
 
+  function readFreshStoredState() {
+    if (HAS_CHROME_STORAGE) {
+      return new Promise((resolve) => {
+        try {
+          chrome.storage.local.get([STORAGE_KEY], (items) => {
+            if (chrome.runtime && chrome.runtime.lastError) {
+              resolve(state);
+              return;
+            }
+            const raw = items?.[STORAGE_KEY];
+            resolve(raw ? migrateState(raw) : state);
+          });
+        } catch {
+          resolve(state);
+        }
+      });
+    }
+    return Promise.resolve(readStoredState());
+  }
+
   function onExternalStateSync(nextState) {
     const prevEnabled = state.enabled;
     const prevAuto = state.auto;
     state = nextState;
     if (prevEnabled && !state.enabled) {
+      if (typeof pendingJump !== 'undefined') pendingJump = null;
       clearStepPrompt(false);
       stopGrabbing = true;
-      abortActiveRun('擴充功能已在其他分頁停用，已中止操作');
+      abortGrabWait('擴充功能已停用');
+      abortActiveRun('擴充功能已在其他分頁或工具列停用，已中止操作');
     } else if (prevAuto && !state.auto) {
+      if (typeof pendingJump !== 'undefined') pendingJump = null;
       clearStepPrompt(false);
-      abortActiveRun('自動模式已在其他分頁停止，已中止操作');
+      abortActiveRun('自動模式已在其他分頁或工具列停止，已中止操作');
     }
     if (typeof applyEnabledState === 'function') applyEnabledState();
+    if (typeof syncBgKeepAlive === 'function') syncBgKeepAlive();
     render();
   }
 
@@ -1163,6 +1207,8 @@
         extCachedState = state;
       }
       if (typeof applyEnabledState === 'function') applyEnabledState();
+      if (typeof syncBgKeepAlive === 'function') syncBgKeepAlive();
+      if (typeof autoTick === 'function') autoTick();
       render();
     });
 
@@ -1172,7 +1218,7 @@
         const newVal = changes[STORAGE_KEY].newValue;
         if (!newVal) return;
         const remote = migrateState(newVal);
-        // 忽略本分頁自己的寫入回音，且只接受 updatedAt 嚴格較新的遠端變更
+        // 忽略本分頁自己的寫入回音，且只接受 updatedAt 嚴格較新的遠端變更（Popup 寫入使用 'popup'）
         if (!shouldApplyRemoteState(state, remote, TAB_ID)) return;
         extCachedState = remote;
         onExternalStateSync(remote);
@@ -1225,7 +1271,7 @@
   }
 
   // =========================================================================
-  // 4. 高效能、高成功率 DOM 互動與定位引擎（目標成功率 90%+）
+  // 4. 高效能、高成功率 DOM 互動與定位引擎（支援背景分頁不被節流）
   // =========================================================================
   class RateLimitError extends Error {
     constructor(message) {
@@ -1242,6 +1288,24 @@
   }
 
   let activeRunController = null;
+  let grabWaitCancelers = [];
+  const pendingTimers = new Set();
+
+  function flushPendingTimers(now = Date.now()) {
+    for (const entry of [...pendingTimers]) {
+      if (now >= entry.deadline) {
+        pendingTimers.delete(entry);
+        entry.finish();
+      }
+    }
+  }
+
+  function abortGrabWait() {
+    const fns = grabWaitCancelers.splice(0);
+    for (const fn of fns) {
+      try { fn(); } catch {}
+    }
+  }
 
   function abortActiveRun(reason = '已取消操作') {
     if (!activeRunController || activeRunController.aborted) return false;
@@ -1265,30 +1329,158 @@
     }
   }
 
+  // 可被背景心跳（TRB_TICK）與原生 setTimeout 雙重驅動的等待，徹底繞過背景分頁 60 秒節流
   const sleep = (ms) => {
     const ctrl = activeRunController;
-    if (!ctrl) return new Promise((r) => setTimeout(r, ms));
-    if (ctrl.aborted || !state.enabled) {
+    if (ctrl && (ctrl.aborted || !state.enabled)) {
       return Promise.reject(new UserCancelledError(ctrl.reason || '已取消操作'));
     }
     return new Promise((resolve, reject) => {
+      let settled = false;
+      const deadline = Date.now() + Math.max(0, ms);
+      let nativeTimer = null;
+      let timerEntry = null;
+
+      const cleanup = () => {
+        if (nativeTimer !== null) {
+          clearTimeout(nativeTimer);
+          nativeTimer = null;
+        }
+        if (timerEntry) pendingTimers.delete(timerEntry);
+        if (ctrl) {
+          const idx = ctrl.waiters.indexOf(onAbort);
+          if (idx >= 0) ctrl.waiters.splice(idx, 1);
+        }
+      };
+
       const onAbort = (reason) => {
-        clearTimeout(timer);
+        if (settled) return;
+        settled = true;
+        cleanup();
         reject(new UserCancelledError(reason || '已取消操作'));
       };
-      const timer = setTimeout(() => {
-        const idx = ctrl.waiters.indexOf(onAbort);
-        if (idx >= 0) ctrl.waiters.splice(idx, 1);
-        if (ctrl.aborted || !state.enabled) {
+
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        if (ctrl && (ctrl.aborted || !state.enabled)) {
           reject(new UserCancelledError(ctrl.reason || '已取消操作'));
         } else {
           resolve();
         }
-      }, ms);
-      ctrl.waiters.push(onAbort);
+      };
+
+      timerEntry = { deadline, finish };
+      pendingTimers.add(timerEntry);
+      nativeTimer = setTimeout(finish, ms);
+      if (ctrl) ctrl.waiters.push(onAbort);
     });
   };
+
+  function grabSleep(ms) {
+    if (stopGrabbing || !state.enabled) return Promise.resolve();
+    return new Promise((resolve) => {
+      let settled = false;
+      const deadline = Date.now() + Math.max(0, ms);
+      let nativeTimer = null;
+      let timerEntry = null;
+
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        if (nativeTimer !== null) clearTimeout(nativeTimer);
+        if (timerEntry) pendingTimers.delete(timerEntry);
+        const idx = grabWaitCancelers.indexOf(finish);
+        if (idx >= 0) grabWaitCancelers.splice(idx, 1);
+        resolve();
+      };
+
+      timerEntry = { deadline, finish };
+      pendingTimers.add(timerEntry);
+      grabWaitCancelers.push(finish);
+      nativeTimer = setTimeout(finish, ms);
+    });
+  }
+
   const jitterSleep = (minMs = 650, maxMs = 1350) => sleep(randomBetween(minMs, maxMs));
+
+  // MV3 背景保活連線：當自動模式或操作進行中時，由 background.js 每 400ms 發送心跳驅動計時器
+  let bgPort = null;
+  let bgReconnectTimer = null;
+  let lastBgConnectAt = 0;
+  let lastBgPingAt = 0;
+
+  function shouldMaintainBgKeepAlive() {
+    return Boolean(
+      HAS_CHROME_STORAGE &&
+        typeof chrome.runtime !== 'undefined' &&
+        typeof chrome.runtime.connect === 'function' &&
+        storageHydrated &&
+        state.enabled &&
+        (state.auto || busy || grabbingFans)
+    );
+  }
+
+  function disconnectBgKeepAlive() {
+    if (bgReconnectTimer) {
+      clearTimeout(bgReconnectTimer);
+      bgReconnectTimer = null;
+    }
+    if (bgPort) {
+      const p = bgPort;
+      bgPort = null;
+      try { p.disconnect(); } catch {}
+    }
+  }
+
+  function syncBgKeepAlive() {
+    if (!shouldMaintainBgKeepAlive()) {
+      disconnectBgKeepAlive();
+      return;
+    }
+    if (bgPort) return;
+    try {
+      const port = chrome.runtime.connect({ name: 'trb-bg-keepalive' });
+      const connectedAt = Date.now();
+      bgPort = port;
+      lastBgConnectAt = connectedAt;
+      lastBgPingAt = connectedAt;
+      port.onMessage.addListener((m) => {
+        if (!m || m.type !== 'TRB_TICK') return;
+        const now = Date.now();
+        // 每 15 秒回傳一次入站訊息，重置 MV3 Service Worker 的 30 秒閒置逾時
+        if (now - lastBgPingAt >= 15000) {
+          lastBgPingAt = now;
+          try {
+            port.postMessage({ type: 'TRB_KEEPALIVE_PING' });
+          } catch {}
+        }
+        flushPendingTimers(now);
+        if (typeof autoTick === 'function') autoTick();
+      });
+      port.onDisconnect.addListener(() => {
+        if (bgPort === port) bgPort = null;
+        if (!shouldMaintainBgKeepAlive()) return;
+        // 5 分鐘 MV3 Port 正常回收時以 microtask 立即重連，避免背景分頁 setTimeout 被節流 60 秒
+        if (Date.now() - lastBgConnectAt > 3000) {
+          Promise.resolve().then(() => {
+            if (!bgPort && shouldMaintainBgKeepAlive()) syncBgKeepAlive();
+          });
+        } else {
+          bgReconnectTimer = setTimeout(() => {
+            bgReconnectTimer = null;
+            syncBgKeepAlive();
+          }, 1000);
+        }
+      });
+      try {
+        port.postMessage({ type: 'TRB_KEEPALIVE_PING' });
+      } catch {}
+    } catch {
+      bgPort = null;
+    }
+  }
 
   const currentHandle = () => {
     const m = location.pathname.match(/^\/@([A-Za-z0-9._]+)\/?$/);
@@ -1560,7 +1752,7 @@
       highlightedEl = el;
       el.classList.add('trb-highlight');
       try {
-        el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        el.scrollIntoView({ block: 'center', behavior: document.hidden ? 'instant' : 'smooth' });
       } catch {}
 
       if (state.minimized) {
@@ -1671,8 +1863,8 @@
         const scope = menuScope || document;
         const preferLast = !menuScope;
         return (
-          findByTexts(UI_TEXT.report, { root: scope, selector: '[role="menuitem"],[role="button"],button', preferLast }) ||
-          findByTexts(UI_TEXT.block, { root: scope, selector: '[role="menuitem"],[role="button"],button', preferLast })
+          findByTexts(getReportMenuMatchers(), { root: scope, selector: '[role="menuitem"],[role="button"],button', preferLast }) ||
+          findByTexts(getBlockActionMatchers(), { root: scope, selector: '[role="menuitem"],[role="button"],button', preferLast })
         );
       }, 2400);
 
@@ -1733,7 +1925,7 @@
     if (openRes.alreadyBlocked) return { alreadyBlocked: true, blockedViaShortcut: false };
 
     const menuScope = getTopMenu() || getTopDialog();
-    const reportMenuItem = findByTexts(UI_TEXT.report, {
+    const reportMenuItem = findByTexts(getReportMenuMatchers(), {
       root: menuScope || document,
       selector: '[role="menuitem"],[role="button"],button',
       preferLast: !menuScope,
@@ -1840,7 +2032,7 @@
     if (openRes.alreadyBlocked) return { status: 'blocked', text: '已經封鎖過' };
 
     const menuScope = getTopMenu() || getTopDialog();
-    const blockMenuItem = findByTexts(UI_TEXT.block, {
+    const blockMenuItem = findByTexts(getBlockActionMatchers(), {
       root: menuScope || document,
       selector: '[role="menuitem"],[role="button"],button',
       preferLast: !menuScope,
@@ -1849,7 +2041,7 @@
 
     const confirmBtn = await waitFor(() => {
       const dlg = getTopDialog();
-      return dlg ? findByTexts(UI_TEXT.block, { root: dlg, selector: '[role="button"],button' }) : null;
+      return dlg ? findByTexts(getBlockActionMatchers(), { root: dlg, selector: '[role="button"],button' }) : null;
     }, 5000);
     await clickStep('封鎖（確認視窗）', confirmBtn);
 
@@ -1858,7 +2050,7 @@
     if (!verified) {
       const lingeringDlg = getTopDialog();
       if (lingeringDlg) {
-        const retryConfirm = findByTexts(UI_TEXT.block, { root: lingeringDlg, selector: '[role="button"],button' });
+        const retryConfirm = findByTexts(getBlockActionMatchers(), { root: lingeringDlg, selector: '[role="button"],button' });
         if (retryConfirm) {
           smartClick(retryConfirm, { synthetic: true });
           const verified2 = await waitFor(() => isAlreadyBlockedPage(), 4500);
@@ -1903,12 +2095,12 @@
     const dlg = await waitFor(getTopDialog, 5000);
     if (!dlg) throw new Error('點了粉絲數但沒跳出粉絲視窗');
 
-    await jitterSleep(1000, 1600);
+    await grabSleep(randomBetween(1000, 1600));
     const handles = new Set();
     const limit = state.maxGrabFollowers;
     let idle = 0;
 
-    while (idle < 3 && document.contains(dlg) && !stopGrabbing) {
+    while (idle < 3 && document.contains(dlg) && !stopGrabbing && state.enabled && currentHandle() === target) {
       const before = handles.size;
       for (const a of dlg.querySelectorAll('a[href]')) {
         const href = a.getAttribute('href') || '';
@@ -1932,7 +2124,7 @@
         .filter((d) => d.scrollHeight > d.clientHeight + 20 && /auto|scroll/.test(getComputedStyle(d).overflowY))
         .pop();
       if (box) box.scrollTop = box.scrollHeight;
-      await jitterSleep(1100, 1750);
+      await grabSleep(randomBetween(1100, 1750));
     }
 
     return [...handles].map((handle) => ({ handle, note: `@${target} 的粉絲（未逐一查證）` }));
@@ -2361,6 +2553,7 @@
     if (!enabled) {
       clearStepPrompt(false);
       stopGrabbing = true;
+      abortGrabWait();
       abortActiveRun('已停用擴充功能，已中止進行中的操作');
     }
     saveState((s) => ({
@@ -2371,6 +2564,7 @@
     }), { replace: true });
     addLog(enabled ? '已啟用擴充功能' : '已停用擴充功能（隱藏面板並關閉快捷鍵）', enabled ? 'ok' : 'warn');
     applyEnabledState();
+    syncBgKeepAlive();
     render();
     if (enabled) msg('擴充功能已啟用', 'ok');
   }
@@ -2793,9 +2987,11 @@
   panel.querySelector('#trb-fans').onclick = async () => {
     if (busy || grabbingFans) return;
     grabbingFans = true;
+    syncBgKeepAlive();
     render();
     try {
       const grabbed = await grabFollowers();
+      if (!state.enabled) return;
       let res;
       saveState((s) => {
         res = enqueueItems(s.queue, s.whitelist, grabbed);
@@ -2811,12 +3007,15 @@
     } finally {
       grabbingFans = false;
       stopGrabbing = false;
+      abortGrabWait();
+      syncBgKeepAlive();
       render();
     }
   };
 
   panel.querySelector('#trb-fans-stop').onclick = () => {
     stopGrabbing = true;
+    abortGrabWait();
     msg('正在停止抓粉絲，保留已抓到的帳號…', 'warn');
   };
 
@@ -3020,7 +3219,24 @@
     }
   };
 
+  let activeLockHandle = null;
+  let lastLockHeartbeatAt = 0;
+
+  function maybeRenewOwnedTabLock(now = Date.now()) {
+    if (!activeLockHandle || !busy || !state.enabled) return;
+    if (now - lastLockHeartbeatAt < 15000) return;
+    lastLockHeartbeatAt = now;
+    saveState((s) => {
+      if (s.autoLock && s.autoLock.tabId !== TAB_ID) return s;
+      return {
+        ...s,
+        autoLock: { tabId: TAB_ID, handle: activeLockHandle, expiresAt: now + AUTO_LOCK_TTL_MS },
+      };
+    }, { replace: true });
+  }
+
   function releaseOwnedTabLock() {
+    activeLockHandle = null;
     if (state.autoLock && state.autoLock.tabId === TAB_ID) {
       saveState((s) => ({
         ...s,
@@ -3033,34 +3249,66 @@
   window.addEventListener('beforeunload', releaseOwnedTabLock);
 
   function setAuto(on, reasonMsg) {
-    if (!on && busy) {
-      clearStepPrompt(false);
-      abortActiveRun(reasonMsg || '已停止自動連續模式');
+    if (!on) {
+      pendingJump = null;
+      if (busy) {
+        clearStepPrompt(false);
+        abortActiveRun(reasonMsg || '已停止自動連續模式');
+      }
     }
+    const time = new Date().toTimeString().slice(0, 8);
+    const logText = on ? '開啟自動連續模式（支援背景分頁）' : `停止自動連續模式${reasonMsg ? `（${reasonMsg}）` : ''}`;
     saveState((s) => ({
       ...s,
       auto: on,
       consecutiveFailures: on ? 0 : s.consecutiveFailures,
       autoLock: !on && s.autoLock?.tabId === TAB_ID ? null : s.autoLock,
+      logs: [...(s.logs || []), { time, level: on ? 'info' : 'warn', text: logText }].slice(-MAX_LOGS),
     }), { replace: true });
-    addLog(on ? '開啟自動連續模式' : `停止自動連續模式${reasonMsg ? `（${reasonMsg}）` : ''}`, on ? 'info' : 'warn');
+    syncBgKeepAlive();
     render();
-    msg(reasonMsg || (on ? '自動模式已開啟（隨機冷卻＋熔斷保護，Esc 停）' : '自動模式已停止'), on ? 'info' : 'warn');
+    msg(reasonMsg || (on ? '自動模式已開啟（背景分頁會持續執行，Esc 停）' : '自動模式已停止'), on ? 'info' : 'warn');
   }
 
-  function recordDone(handle, status, text, { updateCooldown = false, resetFailures = false, countAction = false } = {}) {
+  function recordDone(
+    handle,
+    status,
+    text,
+    {
+      updateCooldown = false,
+      resetFailures = false,
+      incrementFailure = false,
+      countAction = false,
+      logText = '',
+      logLevel = 'info',
+    } = {}
+  ) {
     const h = normalizeHandle(handle);
     const now = Date.now();
-    saveState((s) => ({
-      ...s,
-      done: { ...s.done, [h]: { status, text, at: now } },
-      lastAction: updateCooldown ? now : s.lastAction,
-      nextCooldownMs: updateCooldown
-        ? computeNextCooldownMs(s.cooldownMinSec, s.cooldownMaxSec)
-        : s.nextCooldownMs,
-      actionTimestamps: countAction ? [...(s.actionTimestamps || []), now].slice(-200) : s.actionTimestamps,
-      consecutiveFailures: resetFailures ? 0 : s.consecutiveFailures,
-    }));
+    const time = new Date(now).toTimeString().slice(0, 8);
+    let nextFailures = 0;
+    saveState((s) => {
+      nextFailures = resetFailures
+        ? 0
+        : incrementFailure
+          ? (s.consecutiveFailures || 0) + 1
+          : s.consecutiveFailures || 0;
+      const nextLogs = logText
+        ? [...(s.logs || []), { time, level: logLevel, text: logText }].slice(-MAX_LOGS)
+        : s.logs;
+      return {
+        ...s,
+        done: { ...s.done, [h]: { status, text, at: now } },
+        lastAction: updateCooldown ? now : s.lastAction,
+        nextCooldownMs: updateCooldown
+          ? computeNextCooldownMs(s.cooldownMinSec, s.cooldownMaxSec)
+          : s.nextCooldownMs,
+        actionTimestamps: countAction ? [...(s.actionTimestamps || []), now].slice(-200) : s.actionTimestamps,
+        consecutiveFailures: nextFailures,
+        logs: nextLogs,
+      };
+    });
+    return nextFailures;
   }
 
   async function executeSingleAttempt(withReport, reasonId, { alreadyReported = false, onReported = null } = {}) {
@@ -3107,14 +3355,16 @@
     }
 
     if (isAlreadyBlockedPage()) {
-      recordDone(h, 'blocked', '已經封鎖過', { resetFailures: true });
-      addLog(`@${h} 已經封鎖過，跳過`, 'info');
+      recordDone(h, 'blocked', '已經封鎖過', {
+        resetFailures: true,
+        logText: `@${h} 已經封鎖過，跳過`,
+        logLevel: 'info',
+      });
       render();
       const peek = pickNextHandle(state.queue, state.done, state.whitelist, h);
       if (peek.handle) {
         msg('此帳號已經封鎖過，1 秒後跳下一個…', 'info');
-        await sleep(1000);
-        next();
+        scheduleNextJump(1000);
       } else {
         msg('此帳號已經封鎖過', 'info');
       }
@@ -3128,43 +3378,54 @@
       return;
     }
 
-    // 跨分頁互斥鎖：避免多個 Threads 分頁同時操作自動模式或重複處理同一帳號
-    const nowLock = Date.now();
-    const lockAttempt = tryAcquireTabLock(state.autoLock, TAB_ID, h, nowLock, AUTO_LOCK_TTL_MS);
-    if (!lockAttempt.acquired) {
-      const holder = lockAttempt.lock?.handle ? `@${lockAttempt.lock.handle}` : '其他帳號';
-      msg(`其他分頁正在執行中（${holder}），本分頁暫不介入`, 'warn');
-      return;
-    }
-    saveState((s) => ({ ...s, autoLock: lockAttempt.lock }), { replace: true });
-
-    const item = state.queue.find((q) => q.handle === h);
-    const chosenReasonId =
-      state.autoMatchReason && item?.note
-        ? inferReasonFromNote(item.note, state.reason)
-        : resolveReason(state.reason).id;
-
+    // 跨分頁互斥鎖（先讀最新儲存＋寫入後樂觀 CAS 驗證，杜絕多分頁同時搶鎖）
     busy = true;
-    activeRunController = { aborted: false, reason: '', waiters: [] };
-    const lockHeartbeat = setInterval(() => {
-      if (!busy || !state.enabled) return;
-      saveState((s) => {
-        if (s.autoLock && s.autoLock.tabId !== TAB_ID) return s;
-        return {
-          ...s,
-          autoLock: { tabId: TAB_ID, handle: h, expiresAt: Date.now() + AUTO_LOCK_TTL_MS },
-        };
-      }, { replace: true });
-    }, 15000);
-
-    setStage(1);
-    render();
-
-    const maxAttempts = state.stepMode && !state.auto ? 1 : 1 + (state.autoRetries || 0);
-    let lastErr = null;
-    let alreadyReported = false;
+    syncBgKeepAlive();
+    let lockAcquired = false;
+    let lockHeartbeat = null;
 
     try {
+      const freshBefore = await readFreshStoredState();
+      if (!state.enabled || currentHandle() !== h) return;
+
+      const lockAttempt = tryAcquireTabLock(freshBefore.autoLock, TAB_ID, h, Date.now(), AUTO_LOCK_TTL_MS);
+      if (!lockAttempt.acquired) {
+        const holder = lockAttempt.lock?.handle ? `@${lockAttempt.lock.handle}` : '其他帳號';
+        msg(`其他分頁正在執行中（${holder}），本分頁暫不介入`, 'warn');
+        return;
+      }
+      saveState((s) => ({ ...s, autoLock: lockAttempt.lock }), { replace: true });
+
+      if (HAS_CHROME_STORAGE) {
+        await sleep(randomBetween(70, 140));
+        const verifyState = await readFreshStoredState();
+        if (!state.enabled || currentHandle() !== h) return;
+        if (verifyState.autoLock && verifyState.autoLock.tabId && verifyState.autoLock.tabId !== TAB_ID) {
+          const holder = verifyState.autoLock.handle ? `@${verifyState.autoLock.handle}` : '其他帳號';
+          msg(`其他分頁已先取得執行鎖（${holder}），本分頁退讓`, 'info');
+          return;
+        }
+      }
+      lockAcquired = true;
+      activeLockHandle = h;
+      lastLockHeartbeatAt = Date.now();
+
+      const item = state.queue.find((q) => q.handle === h);
+      const chosenReasonId =
+        state.autoMatchReason && item?.note
+          ? inferReasonFromNote(item.note, state.reason)
+          : resolveReason(state.reason).id;
+
+      activeRunController = { aborted: false, reason: '', waiters: [] };
+      lockHeartbeat = setInterval(() => maybeRenewOwnedTabLock(), 15000);
+
+      setStage(1);
+      render();
+
+      const maxAttempts = state.stepMode && !state.auto ? 1 : 1 + (state.autoRetries || 0);
+      let lastErr = null;
+      let alreadyReported = false;
+
       for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
         try {
           checkAborted();
@@ -3179,8 +3440,9 @@
             updateCooldown: true,
             resetFailures: true,
             countAction: true,
+            logText: `@${h} ${result.text}${attempt > 1 ? `（第 ${attempt} 次重試成功）` : ''}`,
+            logLevel: 'ok',
           });
-          addLog(`@${h} ${result.text}${attempt > 1 ? `（第 ${attempt} 次重試成功）` : ''}`, 'ok');
           render();
 
           const peek = pickNextHandle(state.queue, state.done, state.whitelist, h);
@@ -3216,51 +3478,54 @@
         addLog(`⚠ 限流熔斷：${e.message}`, 'err');
         setAuto(false, `⚠ ${e.message} — 已立即停止自動模式保護帳號！`);
       } else if (state.auto) {
-        // 失敗也計入冷卻與每小時上限，避免 Threads 改版或語言不支援時連續快速重擊
-        recordDone(h, 'failed', `失敗：${e.message}`, {
+        // 失敗也計入冷卻、每小時上限與連敗計數（單次原子寫入）
+        const failures = recordDone(h, 'failed', `失敗：${e.message}`, {
           updateCooldown: true,
+          incrementFailure: true,
           countAction: true,
+          logText: `@${h} 失敗（連敗 ${(state.consecutiveFailures || 0) + 1}/${state.maxConsecutiveFailures}）：${e.message}`,
+          logLevel: 'err',
         });
-        let failures = 0;
-        saveState((s) => {
-          failures = (s.consecutiveFailures || 0) + 1;
-          return { ...s, consecutiveFailures: failures };
-        }, { replace: true });
-        addLog(`@${h} 失敗（連敗 ${failures}/${state.maxConsecutiveFailures}）：${e.message}`, 'err');
         render();
 
         if (failures >= state.maxConsecutiveFailures) {
           setAuto(false, `⚠ 已連續失敗 ${failures} 次，觸發熔斷並暫停自動模式！`);
         } else {
           msg(`${e.message}（連敗 ${failures}/${state.maxConsecutiveFailures}），冷卻後再處理下一個…`, 'err');
-          await sleep(1500);
-          checkAborted();
-          next();
+          try {
+            await sleep(1500);
+            if (!activeRunController?.aborted && state.enabled && state.auto) next();
+          } catch {
+            // 若在 1.5 秒延遲內被使用者中止，靜默退出不產生 UnhandledRejection
+          }
         }
       } else {
-        // 手動模式失敗同樣計入冷卻與每小時次數，避免連按快速重試
         const nowFail = Date.now();
+        const time = new Date(nowFail).toTimeString().slice(0, 8);
         saveState((s) => ({
           ...s,
           lastAction: nowFail,
           nextCooldownMs: computeNextCooldownMs(s.cooldownMinSec, s.cooldownMaxSec),
           actionTimestamps: [...(s.actionTimestamps || []), nowFail].slice(-200),
+          logs: [...(s.logs || []), { time, level: 'err', text: `@${h} 失敗：${e.message}` }].slice(-MAX_LOGS),
         }), { replace: true });
-        addLog(`@${h} 失敗：${e.message}`, 'err');
         msg(e.message, 'err');
       }
     } finally {
-      clearInterval(lockHeartbeat);
+      if (lockHeartbeat) clearInterval(lockHeartbeat);
+      activeLockHandle = null;
       activeRunController = null;
       clearStepPrompt(false);
       setStage(0);
       busy = false;
-      releaseOwnedTabLock();
+      if (lockAcquired) releaseOwnedTabLock();
+      syncBgKeepAlive();
       render();
     }
   }
 
   function next() {
+    pendingJump = null;
     const h = currentHandle();
     if (h && !getDoneEntry(state.done, h) && !isWhitelisted(h, state.whitelist) && !isOwnProfilePage(h) && isAlreadyBlockedPage()) {
       recordDone(h, 'blocked', '已經封鎖過');
@@ -3283,8 +3548,7 @@
   function skip() {
     const h = currentHandle();
     if (busy || grabbingFans || !h) return;
-    recordDone(h, 'skipped', '已略過');
-    addLog(`@${h} 已略過`, 'info');
+    recordDone(h, 'skipped', '已略過', { logText: `@${h} 已略過`, logLevel: 'info' });
     render();
     next();
   }
@@ -3307,6 +3571,7 @@
 
     if (e.key === 'Escape') {
       clearArmedHotkey();
+      pendingJump = null;
       if (pendingStepResolve) { clearStepPrompt(false); return; }
       if (busy) {
         abortActiveRun('已按 Esc 中止進行中的操作');
@@ -3314,7 +3579,12 @@
         else msg('已按 Esc 中止進行中的操作', 'warn');
         return;
       }
-      if (grabbingFans) { stopGrabbing = true; msg('正在停止抓粉絲…', 'warn'); return; }
+      if (grabbingFans) {
+        stopGrabbing = true;
+        abortGrabWait();
+        msg('正在停止抓粉絲…', 'warn');
+        return;
+      }
       if (state.auto) { setAuto(false, '已按 Esc 停止自動模式'); return; }
     }
 
@@ -3355,37 +3625,57 @@
   });
 
   // =========================================================================
-  // 9. 跨隔離世界 SPA 換頁監聽（Navigation API + 備援輪詢）
+  // 9. 跨隔離世界 SPA 換頁監聽＋背景分頁無節流自動排程
   // =========================================================================
   let lastPath = location.pathname;
   let pageEnteredAt = Date.now();
   let skippingNotFound = false;
   let lastDetectedPageState = '';
+  let pendingJump = null; // { deadline, path }
+
+  function scheduleNextJump(delayMs) {
+    pendingJump = { deadline: Date.now() + delayMs, path: location.pathname };
+  }
 
   function onRouteChange() {
     if (location.pathname === lastPath) return;
     lastPath = location.pathname;
     pageEnteredAt = Date.now();
     skippingNotFound = false;
+    pendingJump = null;
     lastDetectedPageState = '';
     clearArmedHotkey();
     clearStepPrompt(false);
+    if (grabbingFans) {
+      stopGrabbing = true;
+      abortGrabWait();
+    }
     if (busy) abortActiveRun('頁面已切換，已中止原本操作');
     setStage(0);
     if (HAS_GM) {
       state = mergeState(state, readStoredState(), { preferRemote: true });
     }
+    syncBgKeepAlive();
     render();
   }
 
-  if (typeof window.navigation !== 'undefined' && typeof window.navigation.addEventListener === 'function') {
-    window.navigation.addEventListener('navigatesuccess', () => setTimeout(onRouteChange, 50));
-  }
-  window.addEventListener('popstate', onRouteChange);
-
-  setInterval(() => {
+  function autoTick() {
     onRouteChange();
+    const now = Date.now();
+    flushPendingTimers(now);
+    maybeRenewOwnedTabLock(now);
     if (!storageHydrated || !state.enabled) return;
+
+    // 處理背景心跳驅動的延遲跳頁（不依賴會被背景節流的 setTimeout）
+    if (pendingJump) {
+      if (location.pathname !== pendingJump.path) {
+        pendingJump = null;
+      } else if (Date.now() >= pendingJump.deadline) {
+        pendingJump = null;
+        next();
+        return;
+      }
+    }
 
     const h = currentHandle();
     const pState = detectPageState();
@@ -3394,17 +3684,19 @@
       render();
     }
 
-    if (!h || busy || grabbingFans || skippingNotFound) return;
+    if (!h || busy || grabbingFans || skippingNotFound || pendingJump) return;
 
     const elapsed = Date.now() - pageEnteredAt;
 
     if (pState === 'not_found' && elapsed >= 900 && !getDoneEntry(state.done, h)) {
       skippingNotFound = true;
-      recordDone(h, 'not_found', '帳號不存在');
-      addLog(`@${h} 帳號不存在或已停權，自動跳過`, 'warn');
+      recordDone(h, 'not_found', '帳號不存在', {
+        logText: `@${h} 帳號不存在或已停權，自動跳過`,
+        logLevel: 'warn',
+      });
       render();
       msg('此帳號已不存在或停權，1.2 秒後跳下一個…', 'warn');
-      setTimeout(next, 1200);
+      scheduleNextJump(1200);
       return;
     }
 
@@ -3419,7 +3711,7 @@
     if (pState === 'own_profile' || isWhitelisted(h, state.whitelist)) {
       msg(pState === 'own_profile' ? '本人帳號已自動跳過…' : `@${h} 在白名單中，自動跳過…`, 'info');
       skippingNotFound = true;
-      setTimeout(next, 900);
+      scheduleNextJump(900);
       return;
     }
 
@@ -3430,8 +3722,13 @@
       return;
     }
 
-    if (pState === 'loading' && elapsed < 10000) {
-      msg(`自動模式：等待 @${h} 主頁就緒…（${Math.ceil((10000 - elapsed) / 1000)}s，Esc 停）`, 'info');
+    // 背景分頁瀏覽器會降權網路優先度，給 18 秒耐心等待主頁就緒
+    const maxLoadWaitMs = document.hidden ? 18000 : 10000;
+    if (pState === 'loading' && elapsed < maxLoadWaitMs) {
+      msg(
+        `自動模式：等待 @${h} 主頁就緒…（${Math.ceil((maxLoadWaitMs - elapsed) / 1000)}s，Esc 停）`,
+        'info'
+      );
       return;
     }
 
@@ -3443,7 +3740,21 @@
     }
 
     run(!state.autoBlockOnly);
-  }, 550);
+  }
 
+  if (typeof window.navigation !== 'undefined' && typeof window.navigation.addEventListener === 'function') {
+    window.navigation.addEventListener('navigatesuccess', () => setTimeout(onRouteChange, 50));
+  }
+  window.addEventListener('popstate', onRouteChange);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && storageHydrated && state.enabled) {
+      autoTick();
+      render();
+    }
+  });
+
+  setInterval(autoTick, 550);
+
+  syncBgKeepAlive();
   render();
 })();

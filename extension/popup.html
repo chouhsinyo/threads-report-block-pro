@@ -7,7 +7,7 @@
     * { box-sizing: border-box; }
     body {
       margin: 0;
-      width: 316px;
+      width: 320px;
       background: #14161a;
       color: #f1f3f5;
       font: 12.5px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans TC", system-ui, sans-serif;
@@ -27,7 +27,6 @@
     .title { font-weight: 700; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .sub { font-size: 11px; color: #868e96; }
 
-    /* 主電源開關卡片 */
     .power-card {
       display: flex;
       align-items: center;
@@ -48,13 +47,10 @@
       background: #51cf66; box-shadow: 0 0 8px rgba(81, 207, 102, 0.6);
       flex-shrink: 0;
     }
-    .power-card.is-off .power-dot {
-      background: #6c757d; box-shadow: none;
-    }
+    .power-card.is-off .power-dot { background: #6c757d; box-shadow: none; }
     .power-title { font-weight: 700; font-size: 12.5px; }
     .power-sub { font-size: 10.5px; color: #868e96; }
 
-    /* 現代滑動開關 */
     .switch {
       position: relative;
       display: inline-block;
@@ -85,23 +81,27 @@
       color: #ffd8a8;
     }
     .auto-banner.is-on { display: block; }
+    .auto-sub { font-size: 11px; color: #ffe8cc; margin-top: 2px; }
+
     .grid {
       display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 6px;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 5px;
       margin-bottom: 10px;
     }
     .stat {
       background: #20232a;
       border: 1px solid rgba(255,255,255,0.07);
       border-radius: 8px;
-      padding: 7px 6px;
+      padding: 7px 4px;
       text-align: center;
     }
-    .stat-num { font-size: 16px; font-weight: 700; color: #fff; }
-    .stat-lbl { font-size: 10.5px; color: #adb5bd; }
+    .stat-num { font-size: 15px; font-weight: 700; color: #fff; }
+    .stat-lbl { font-size: 10px; color: #adb5bd; }
     .ok { color: #8ce99a; }
     .warn { color: #ffd43b; }
+    .err { color: #ff8787; }
+
     .btn {
       width: 100%;
       padding: 8px 10px;
@@ -141,7 +141,7 @@
       <img src="icons/icon48.png" alt="icon">
       <div>
         <div class="title">Threads 檢舉＋封鎖小幫手 Pro</div>
-        <div class="sub" id="ver">v2.2.0 · 本機運作不傳送資料</div>
+        <div class="sub" id="ver">v2.3.0 · 本機運作不傳送資料</div>
       </div>
     </div>
   </div>
@@ -161,7 +161,8 @@
   </div>
 
   <div class="auto-banner" id="auto-banner">
-    <div style="font-weight:700;font-size:12px">⚡ 自動連續模式執行中</div>
+    <div style="font-weight:700;font-size:12px">⚡ 自動連續模式執行中（支援背景分頁）</div>
+    <div class="auto-sub" id="auto-target">待命或冷卻中…</div>
     <button class="btn btn-stop" id="btn-stop-auto">緊急停止全部 Threads 分頁</button>
   </div>
 
@@ -175,6 +176,10 @@
       <div class="stat-lbl">已完成</div>
     </div>
     <div class="stat">
+      <div class="stat-num" id="s-fail">0</div>
+      <div class="stat-lbl">失敗</div>
+    </div>
+    <div class="stat">
       <div class="stat-num" id="s-rate">--</div>
       <div class="stat-lbl">成功率</div>
     </div>
@@ -182,7 +187,7 @@
 
   <button class="btn btn-primary" id="btn-toggle">切換／展開 Threads 浮動面板</button>
   <button class="btn" id="btn-open">開啟 Threads 網頁版</button>
-  <div class="hint" id="status-hint">切換上方開關可立即在全部 Threads 分頁隱藏／恢復浮動工作台與快捷鍵，免重新整理頁面。</div>
+  <div class="hint" id="status-hint">自動模式執行時即使切去其他分頁也會持續運作；切換上方開關可立即在全部 Threads 分頁隱藏／恢復面板。</div>
 
   <script src="popup.js"></script>
 </body>

@@ -531,3 +531,78 @@ test('shouldApplyRemoteState ignores own write echoes and older remote snapshots
   assert.equal(core.shouldApplyRemoteState(local, newerRemote, 'tab_A'), true);
 });
 
+test('popup.js buildPopupStatePatch stamps popup writer ID & monotonic updatedAt so active tab never drops Popup toggles', () => {
+  const popup = require('../extension/popup.js');
+  const activeTabState = core.migrateState({
+    updatedAt: 5000,
+    enabled: true,
+    auto: true,
+    lastWriterTabId: 'tab_A',
+    autoLock: { tabId: 'tab_A', handle: 'spammer', expiresAt: 999999 },
+  });
+
+  // Even if Popup clock <= activeTabState.updatedAt, updatedAt advances monotonically
+  const disabledPatch = popup.buildPopupStatePatch(
+    activeTabState,
+    { enabled: false, auto: false, autoLock: null },
+    4000
+  );
+  assert.equal(disabledPatch.lastWriterTabId, 'popup');
+  assert.equal(disabledPatch.updatedAt, 5001);
+  assert.equal(disabledPatch.autoLock, null);
+  assert.equal(core.shouldApplyRemoteState(activeTabState, core.migrateState(disabledPatch), 'tab_A'), true);
+
+  const summary = popup.summarizeState(
+    {
+      enabled: true,
+      auto: true,
+      queue: [
+        { handle: 'Pending_1' },
+        { handle: 'Done_1' },
+        { handle: 'Fail_1' },
+        { handle: 'WL_1' },
+      ],
+      done: {
+        done_1: { status: 'done', text: '已封鎖', at: 1 },
+        fail_1: { status: 'failed', text: '失敗', at: 2 },
+      },
+      whitelist: ['wl_1'],
+      autoLock: { tabId: 'tab_A', handle: 'pending_1', expiresAt: 10000 },
+    },
+    5000
+  );
+  assert.deepEqual(summary, {
+    pending: 1,
+    done: 1,
+    fail: 1,
+    rate: '50%',
+    auto: true,
+    enabled: true,
+    activeHandle: 'pending_1',
+  });
+});
+
+test('matchBlockActionText and matchReportActionText match Meta A/B handle-suffixed menu labels without false positives', () => {
+  assert.equal(core.matchBlockActionText('封鎖'), true);
+  assert.equal(core.matchBlockActionText('封鎖 @bot_123'), true);
+  assert.equal(core.matchBlockActionText('Block @bot_123'), true);
+  assert.equal(core.matchBlockActionText('拉黑 @bot_123'), true);
+  assert.equal(core.matchBlockActionText('解除封鎖'), false);
+  assert.equal(core.matchBlockActionText('Unblock @bot_123'), false);
+
+  assert.equal(core.matchReportActionText('檢舉'), true);
+  assert.equal(core.matchReportActionText('檢舉 @bot_123'), true);
+  assert.equal(core.matchReportActionText('Report @bot_123'), true);
+  assert.equal(core.matchReportActionText('檢舉個人檔案'), true);
+  assert.equal(core.matchReportActionText('封鎖 @bot_123'), false);
+  assert.equal(core.matchReportActionText('取消'), false);
+});
+
+test('followActionPattern recognizes private-account requested follow labels across locales', () => {
+  for (const label of ['追蹤', '追蹤中', '已要求', '已提出要求', '已送出要求', '已请求', 'Follow', 'Following', 'Requested']) {
+    assert.equal(core.UI_TEXT.followActionPattern.test(label), true, `Expected followActionPattern to match "${label}"`);
+  }
+  assert.equal(core.UI_TEXT.followActionPattern.test('解除封鎖'), false);
+});
+
+
