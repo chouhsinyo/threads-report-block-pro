@@ -408,7 +408,15 @@
     const seen = new Set();
     const out = [];
 
+    // "user1, user2, user3" -> one handle per line (only when every part is handle-shaped)
+    const lines = [];
     for (const rawLine of text.split(/\r?\n/)) {
+      const parts = rawLine.split(/[,，、]/).map((x) => x.trim()).filter(Boolean);
+      if (parts.length > 1 && parts.every((x) => /^@?[A-Za-z0-9._]{1,30}$/.test(x))) lines.push(...parts);
+      else lines.push(rawLine);
+    }
+
+    for (const rawLine of lines) {
       const line = rawLine.trim();
       if (!line) continue;
 
@@ -423,12 +431,14 @@
       }
 
       if (!matches.length && !line.includes('://') && !line.includes('@') && !/^mailto:/i.test(line)) {
-        const bare = line.match(/^([A-Za-z0-9_][A-Za-z0-9._]{1,29})(?:(?:\s+|[:：\-—|,，])(.*))?$/);
+        const bare = line.match(/^([A-Za-z0-9_][A-Za-z0-9._]{1,29})(?:(\s+|[:：\-—|,，])(.*))?$/);
         if (bare) {
           const candidate = bare[1];
+          // "Hello world" / "Accounts to block:" are English sentences, not "handle + note"
+          const looksLikeSentence = /^\s+$/.test(bare[2] || '') && /^[A-Za-z]/.test(bare[3] || '');
           const isNumericListPrefix = /^\d+\.$/.test(candidate);
           const isPureNumberWithDateSlash = /^\d+$/.test(candidate) && /^\s*\//.test(line.slice(candidate.length));
-          if (!isNumericListPrefix && !isPureNumberWithDateSlash) {
+          if (!isNumericListPrefix && !isPureNumberWithDateSlash && !looksLikeSentence) {
             matches.push({ raw: candidate, end: candidate.length, isUrl: false });
           }
         }
@@ -473,6 +483,7 @@
       enabled: true,
       queue: [],
       done: {},
+      reported: {},
       whitelist: [],
       reason: REASONS[0].id,
       autoMatchReason: false,
@@ -560,6 +571,16 @@
       ? [...new Set(raw.whitelist.map(normalizeHandle).filter(Boolean))]
       : [];
 
+    // handle -> timestamp of a confirmed report; survives "retry failed" so a report is never sent twice
+    const reported = {};
+    if (raw.reported && typeof raw.reported === 'object') {
+      for (const [k, v] of Object.entries(raw.reported)) {
+        const handle = normalizeHandle(k);
+        const at = Number(v);
+        if (handle && Number.isFinite(at) && at > 0) reported[handle] = at;
+      }
+    }
+
     const cooldownMinSec = clampNumber(raw.cooldownMinSec, MIN_COOLDOWN_SEC, 300, base.cooldownMinSec);
     const cooldownMaxSec = clampNumber(raw.cooldownMaxSec, cooldownMinSec, 600, Math.max(cooldownMinSec, base.cooldownMaxSec));
     const now = Date.now();
@@ -577,6 +598,7 @@
       enabled,
       queue,
       done,
+      reported,
       whitelist,
       reason: resolveReason(raw.reason).id,
       autoMatchReason: Boolean(raw.autoMatchReason),
@@ -638,6 +660,8 @@
     }
 
     const whitelist = [...new Set([...primary.whitelist, ...secondary.whitelist])];
+    const reported = { ...secondary.reported };
+    for (const [h, at] of Object.entries(primary.reported)) reported[h] = Math.max(at, reported[h] || 0);
     const tsSet = [...new Set([...primary.actionTimestamps, ...secondary.actionTimestamps])]
       .sort((a, b) => a - b)
       .slice(-200);
@@ -650,6 +674,7 @@
       updatedAt: Math.max(local.updatedAt || 0, remote.updatedAt || 0),
       queue: [...queueMap.values()],
       done,
+      reported,
       whitelist,
       actionTimestamps: tsSet,
       logs: primary.logs.length ? primary.logs : secondary.logs,
@@ -906,6 +931,7 @@
           enabled: s.enabled,
           queue: s.queue,
           done: s.done,
+          reported: s.reported,
           whitelist: s.whitelist,
           reason: s.reason,
           autoMatchReason: s.autoMatchReason,
@@ -938,6 +964,7 @@
     if (Array.isArray(payload.queue)) merged.queue = incoming.queue;
     if (payload.done && typeof payload.done === 'object') merged.done = incoming.done;
     if (Array.isArray(payload.whitelist)) merged.whitelist = incoming.whitelist;
+    if (payload.reported && typeof payload.reported === 'object') merged.reported = incoming.reported;
     const settingKeys = [
       'enabled',
       'reason',
@@ -1689,6 +1716,9 @@
     const h = currentHandle();
     if (!h) return 'non_profile';
     if (findRateLimitMessage()) return 'rate_limited';
+    // Fast path: a visible Follow button means "someone else, not blocked" -> skip the
+    // full-page leaf scans in findEditProfileButton()/findUnblockButton() (~50ms at 18k nodes)
+    if (findProfileFollowButton() && detectLoggedInHandle() !== h) return 'ready';
     if (isOwnProfilePage(h)) return 'own_profile';
     if (isAlreadyBlockedPage()) return 'already_blocked';
     if (followersRow() || findProfileFollowButton()) return 'ready';
@@ -3120,7 +3150,7 @@
     delete clearBtn.dataset.armed;
     clearBtn.textContent = '清空';
     clearBtn.classList.remove('trb-btn-warn');
-    saveState((s) => ({ ...s, queue: [], done: {}, auto: false, consecutiveFailures: 0 }), { replace: true });
+    saveState((s) => ({ ...s, queue: [], done: {}, reported: {}, auto: false, consecutiveFailures: 0 }), { replace: true });
     addLog('清空佇列與處理紀錄', 'warn');
     render();
     msg('已清空佇列與紀錄，並關閉自動模式', 'info');
@@ -3424,7 +3454,9 @@
 
       const maxAttempts = state.stepMode && !state.auto ? 1 : 1 + (state.autoRetries || 0);
       let lastErr = null;
-      let alreadyReported = false;
+      // Seed from the persisted map so "retry failed" / a reload never submits a second report
+      let alreadyReported = Boolean(withReport && state.reported && state.reported[h]);
+      if (alreadyReported) addLog(`@${h} 先前已檢舉過，這次只補做封鎖`, 'info');
 
       for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
         try {
@@ -3433,6 +3465,7 @@
             alreadyReported,
             onReported: () => {
               alreadyReported = true;
+              saveState((s) => ({ ...s, reported: { ...s.reported, [h]: Date.now() } }));
             },
           });
           setStage(4);
@@ -3688,7 +3721,10 @@
 
     const elapsed = Date.now() - pageEnteredAt;
 
-    if (pState === 'not_found' && elapsed >= 900 && !getDoneEntry(state.done, h)) {
+    if (
+      pState === 'not_found' && elapsed >= 900 && !getDoneEntry(state.done, h) &&
+      state.queue.some((q) => q.handle === h)
+    ) {
       skippingNotFound = true;
       recordDone(h, 'not_found', '帳號不存在', {
         logText: `@${h} 帳號不存在或已停權，自動跳過`,

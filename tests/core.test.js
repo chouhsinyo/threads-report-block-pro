@@ -606,3 +606,27 @@ test('followActionPattern recognizes private-account requested follow labels acr
 });
 
 
+
+test('parseList does not turn English sentences into handles and splits comma lists', () => {
+  assert.deepEqual(core.parseList('Accounts to block:'), []);
+  assert.deepEqual(core.parseList('This is spam'), []);
+  assert.deepEqual(core.parseList('Hello world'), []);
+  assert.deepEqual(core.parseList('user1, user2, @user3').map((x) => x.handle), ['user1', 'user2', 'user3']);
+  assert.deepEqual(core.parseList('john.doe 網軍'), [{ handle: 'john.doe', note: '網軍' }]);
+  assert.deepEqual(core.parseList('john.doe: spam bot'), [{ handle: 'john.doe', note: 'spam bot' }]);
+  assert.deepEqual(core.parseList('plainonly'), [{ handle: 'plainonly', note: '' }]);
+});
+
+test('reported map survives retryFailed, merges across tabs, roundtrips backups, drops invalid entries', () => {
+  const s = core.migrateState({
+    done: { aaa: { status: 'failed', text: '失敗：封鎖未生效', at: 5 } },
+    reported: { AAA: 5, 'bad handle!': 7, bbb: 'x' },
+  });
+  assert.deepEqual(s.reported, { aaa: 5 });
+  assert.equal(core.retryFailed(s.done).retried, 1);
+  const merged = core.mergeState({ reported: { aaa: 5 }, updatedAt: 1 }, { reported: { aaa: 9, ccc: 3 }, updatedAt: 2 });
+  assert.deepEqual(merged.reported, { aaa: 9, ccc: 3 });
+  const restored = core.parseBackupJson(core.serializeBackupJson(s), core.defaultState());
+  assert.deepEqual(restored.reported, { aaa: 5 });
+  assert.deepEqual(core.defaultState().reported, {});
+});
