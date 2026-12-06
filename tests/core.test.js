@@ -427,9 +427,10 @@ test('exportRemainingText outputs only non-done, non-whitelisted accounts', () =
   assert.equal(text, 'https://www.threads.com/@a spam');
 });
 
-test('enabled toggle defaults to true, block-only is default mode, and merges safely across tabs', () => {
+test('enabled toggle defaults to true, block-only is default mode, stepMode defaults to false', () => {
   assert.equal(core.defaultState().enabled, true);
   assert.equal(core.defaultState().autoBlockOnly, true);
+  assert.equal(core.defaultState().stepMode, false);
 
   const disabled = core.migrateState({ enabled: false, auto: true, updatedAt: 1000 });
   assert.equal(disabled.enabled, false);
@@ -440,13 +441,15 @@ test('enabled toggle defaults to true, block-only is default mode, and merges sa
   assert.equal(merged.enabled, false);
   assert.equal(merged.auto, false);
 
-  // Legacy state without enabled/autoBlockOnly fields defaults to enabled=true, autoBlockOnly=true
+  // Legacy state without fields defaults to enabled=true, autoBlockOnly=true, stepMode=false
   const legacyDefaults = core.migrateState({ queue: [] });
   assert.equal(legacyDefaults.enabled, true);
   assert.equal(legacyDefaults.autoBlockOnly, true);
+  assert.equal(legacyDefaults.stepMode, false);
 
-  // Explicit opt-in to report+block auto mode is preserved
+  // Explicit user overrides are preserved
   assert.equal(core.migrateState({ autoBlockOnly: false }).autoBlockOnly, false);
+  assert.equal(core.migrateState({ stepMode: true }).stepMode, true);
 });
 
 test('extension/manifest.json is valid MV3, minimal permissions, background worker, and version-synced', () => {

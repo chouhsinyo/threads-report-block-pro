@@ -22,7 +22,7 @@
 <a id="繁體中文"></a>
 ## 繁體中文
 
-全新設計的 Threads 網頁版封鎖與檢舉輔助瀏覽器擴充功能（`v2.2.1`，Manifest V3，適用 Chrome / Edge / Brave，**預設為只封鎖模式**，需要時亦可一鍵檢舉＋封鎖）。
+全新設計的 Threads 網頁版封鎖與檢舉輔助瀏覽器擴充功能（`v2.2.2`，Manifest V3，適用 Chrome / Edge / Brave，**預設為只封鎖模式**，需要時亦可一鍵檢舉＋封鎖）。
 
 > 本專案基於 [davidberger1210/threads-report-block](https://github.com/davidberger1210/threads-report-block)（MIT License）全面重構並獨立維護。
 
@@ -84,7 +84,7 @@
 <a id="english"></a>
 ## English
 
-**Threads Report & Block Pro** (`v2.2.1`) is a redesigned, high-reliability Manifest V3 browser extension for Threads web (`threads.com` / `threads.net`), compatible with Chrome, Edge, and Brave. **Defaults safely to Block-Only mode**, with optional one-click Report + Block when needed.
+**Threads Report & Block Pro** (`v2.2.2`) is a redesigned, high-reliability Manifest V3 browser extension for Threads web (`threads.com` / `threads.net`), compatible with Chrome, Edge, and Brave. **Defaults safely to Block-Only mode**, with optional one-click Report + Block when needed.
 
 > Forked & independently rewritten from [davidberger1210/threads-report-block](https://github.com/davidberger1210/threads-report-block) under the MIT License.
 
