@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "Threads 檢舉＋封鎖小幫手 Pro",
   "short_name": "Threads封鎖Pro",
-  "version": "2.1.0",
-  "description": "Threads 網頁版檢舉＋封鎖輔助工作台：Shadow DOM 隔離介面、狀態機高成功率流程、白名單與本人保護、風控熔斷、隨機冷卻、失敗重試與多語系介面。",
+  "version": "2.2.0",
+  "description": "Threads 網頁版檢舉＋封鎖輔助工作台：支援一鍵開關啟用/停用、Shadow DOM 隔離介面、狀態機高成功率流程、白名單與本人保護、風控熔斷與多語系支援。",
   "homepage_url": "https://github.com/chouhsinyo/threads-report-block-pro",
   "minimum_chrome_version": "102",
   "icons": {
@@ -11,6 +11,9 @@
     "32": "icons/icon32.png",
     "48": "icons/icon48.png",
     "128": "icons/icon128.png"
+  },
+  "background": {
+    "service_worker": "background.js"
   },
   "action": {
     "default_title": "Threads 檢舉＋封鎖小幫手 Pro",

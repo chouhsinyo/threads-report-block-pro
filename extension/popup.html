@@ -7,7 +7,7 @@
     * { box-sizing: border-box; }
     body {
       margin: 0;
-      width: 310px;
+      width: 316px;
       background: #14161a;
       color: #f1f3f5;
       font: 12.5px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans TC", system-ui, sans-serif;
@@ -16,14 +16,65 @@
     .header {
       display: flex;
       align-items: center;
-      gap: 9px;
+      justify-content: space-between;
+      gap: 8px;
       padding-bottom: 10px;
       border-bottom: 1px solid rgba(255,255,255,0.09);
       margin-bottom: 10px;
     }
-    .header img { width: 28px; height: 28px; border-radius: 6px; }
-    .title { font-weight: 700; font-size: 13.5px; }
+    .brand { display: flex; align-items: center; gap: 9px; min-width: 0; }
+    .brand img { width: 28px; height: 28px; border-radius: 6px; flex-shrink: 0; }
+    .title { font-weight: 700; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .sub { font-size: 11px; color: #868e96; }
+
+    /* 主電源開關卡片 */
+    .power-card {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: #20232a;
+      border: 1px solid rgba(255,255,255,0.09);
+      border-radius: 10px;
+      padding: 9px 11px;
+      margin-bottom: 10px;
+    }
+    .power-card.is-off {
+      background: #1a1c20;
+      border-color: rgba(255,255,255,0.06);
+    }
+    .power-info { display: flex; align-items: center; gap: 8px; }
+    .power-dot {
+      width: 9px; height: 9px; border-radius: 50%;
+      background: #51cf66; box-shadow: 0 0 8px rgba(81, 207, 102, 0.6);
+      flex-shrink: 0;
+    }
+    .power-card.is-off .power-dot {
+      background: #6c757d; box-shadow: none;
+    }
+    .power-title { font-weight: 700; font-size: 12.5px; }
+    .power-sub { font-size: 10.5px; color: #868e96; }
+
+    /* 現代滑動開關 */
+    .switch {
+      position: relative;
+      display: inline-block;
+      width: 44px;
+      height: 24px;
+      flex-shrink: 0;
+    }
+    .switch input { opacity: 0; width: 0; height: 0; }
+    .slider {
+      position: absolute; cursor: pointer; inset: 0;
+      background: #495057; border-radius: 999px; transition: 0.2s ease;
+    }
+    .slider::before {
+      content: ""; position: absolute; height: 18px; width: 18px; left: 3px; top: 3px;
+      background: #fff; border-radius: 50%; transition: 0.2s ease;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.4);
+    }
+    .switch input:checked + .slider { background: #2f9e44; }
+    .switch input:checked + .slider::before { transform: translateX(20px); }
+
     .auto-banner {
       display: none;
       background: rgba(255, 146, 43, 0.16);
@@ -63,12 +114,13 @@
       cursor: pointer;
       margin-bottom: 6px;
     }
-    .btn:hover { background: #383c45; }
+    .btn:hover:not(:disabled) { background: #383c45; }
+    .btn:disabled { opacity: 0.42; cursor: not-allowed; }
     .btn-primary {
       background: linear-gradient(135deg, #e03131, #c92a2a);
       border-color: #ff6b6b;
     }
-    .btn-primary:hover { filter: brightness(1.08); }
+    .btn-primary:hover:not(:disabled) { filter: brightness(1.08); }
     .btn-stop {
       background: #d9480f;
       border-color: #ff922b;
@@ -85,11 +137,27 @@
 </head>
 <body>
   <div class="header">
-    <img src="icons/icon48.png" alt="icon">
-    <div>
-      <div class="title">Threads 檢舉＋封鎖小幫手 Pro</div>
-      <div class="sub" id="ver">v2.1.0 · 本機運作不傳送資料</div>
+    <div class="brand">
+      <img src="icons/icon48.png" alt="icon">
+      <div>
+        <div class="title">Threads 檢舉＋封鎖小幫手 Pro</div>
+        <div class="sub" id="ver">v2.2.0 · 本機運作不傳送資料</div>
+      </div>
     </div>
+  </div>
+
+  <div class="power-card" id="power-card">
+    <div class="power-info">
+      <span class="power-dot"></span>
+      <div>
+        <div class="power-title" id="power-title">擴充功能已啟用</div>
+        <div class="power-sub" id="power-sub">於 Threads 顯示工作台與快捷鍵</div>
+      </div>
+    </div>
+    <label class="switch" title="切換啟用或停用本擴充功能">
+      <input type="checkbox" id="toggle-enabled" checked>
+      <span class="slider"></span>
+    </label>
   </div>
 
   <div class="auto-banner" id="auto-banner">
@@ -114,7 +182,7 @@
 
   <button class="btn btn-primary" id="btn-toggle">切換／展開 Threads 浮動面板</button>
   <button class="btn" id="btn-open">開啟 Threads 網頁版</button>
-  <div class="hint" id="status-hint">在 Threads 任一頁面右下角即可看到浮動工作台；所有佇列、白名單與紀錄僅儲存在本機瀏覽器。</div>
+  <div class="hint" id="status-hint">切換上方開關可立即在全部 Threads 分頁隱藏／恢復浮動工作台與快捷鍵，免重新整理頁面。</div>
 
   <script src="popup.js"></script>
 </body>

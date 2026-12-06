@@ -427,17 +427,35 @@ test('exportRemainingText outputs only non-done, non-whitelisted accounts', () =
   assert.equal(text, 'https://www.threads.com/@a spam');
 });
 
-test('extension/manifest.json is valid MV3, minimal permissions, and version-synced', () => {
+test('enabled toggle defaults to true, forces auto=false when disabled, and merges safely across tabs', () => {
+  assert.equal(core.defaultState().enabled, true);
+
+  const disabled = core.migrateState({ enabled: false, auto: true, updatedAt: 1000 });
+  assert.equal(disabled.enabled, false);
+  assert.equal(disabled.auto, false);
+
+  const localOn = core.migrateState({ enabled: true, auto: true, updatedAt: 500 });
+  const merged = core.mergeState(localOn, disabled);
+  assert.equal(merged.enabled, false);
+  assert.equal(merged.auto, false);
+
+  // Legacy state without enabled field defaults to true
+  assert.equal(core.migrateState({ queue: [] }).enabled, true);
+});
+
+test('extension/manifest.json is valid MV3, minimal permissions, background worker, and version-synced', () => {
   const root = path.resolve(__dirname, '..');
   const manifest = JSON.parse(fs.readFileSync(path.join(root, 'extension', 'manifest.json'), 'utf8'));
   assert.equal(manifest.manifest_version, 3);
   assert.equal(manifest.version, core.VERSION);
   assert.deepEqual(manifest.permissions, ['storage']);
   assert.equal(manifest.homepage_url, 'https://github.com/chouhsinyo/threads-report-block-pro');
+  assert.equal(manifest.background.service_worker, 'background.js');
   for (const iconPath of Object.values(manifest.icons)) {
     assert.equal(fs.existsSync(path.join(root, 'extension', iconPath)), true, `Missing icon ${iconPath}`);
   }
   assert.equal(fs.existsSync(path.join(root, 'extension', 'content.js')), true);
   assert.equal(fs.existsSync(path.join(root, 'extension', 'popup.html')), true);
   assert.equal(fs.existsSync(path.join(root, 'extension', 'popup.js')), true);
+  assert.equal(fs.existsSync(path.join(root, 'extension', 'background.js')), true);
 });

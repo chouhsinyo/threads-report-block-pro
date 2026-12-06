@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Threads 檢舉＋封鎖小幫手 Pro
 // @namespace    chouhsinyo/threads-report-block-pro
-// @version      2.1.0
-// @description  全新設計的 Threads 網頁版檢舉＋封鎖工作台：Shadow DOM 隔離介面、信心分數選單定位、狀態機檢舉引擎、自動重試與封鎖驗證（目標成功率 90%+）、白名單與本人帳號保護、風控熔斷與多語系支援。
+// @version      2.2.0
+// @description  全新設計的 Threads 網頁版檢舉＋封鎖工作台：一鍵開關啟用/停用、Shadow DOM 隔離介面、信心分數選單定位、狀態機檢舉引擎、自動重試與封鎖驗證（目標成功率 90%+）、白名單與本人帳號保護、風控熔斷與多語系支援。
 // @icon         data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0Ij48ZGVmcz48bGluZWFyR3JhZGllbnQgaWQ9ImJnIiB4MT0iMCIgeTE9IjAiIHgyPSIxIiB5Mj0iMSI+PHN0b3Agb2Zmc2V0PSIwJSIgc3RvcC1jb2xvcj0iIzFmMjIyOCIvPjxzdG9wIG9mZnNldD0iMTAwJSIgc3RvcC1jb2xvcj0iIzExMTIxNiIvPjwvbGluZWFyR3JhZGllbnQ+PGxpbmVhckdyYWRpZW50IGlkPSJzaGllbGQiIHgxPSIwIiB5MT0iMCIgeDI9IjEiIHkyPSIxIj48c3RvcCBvZmZzZXQ9IjAlIiBzdG9wLWNvbG9yPSIjZmY2YjZiIi8+PHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjYzkyYTJhIi8+PC9saW5lYXJHcmFkaWVudD48L2RlZnM+PHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTQiIGZpbGw9InVybCgjYmcpIi8+PHBhdGggZD0iTTMyIDhMNTIgMTZWMzFDNTIgNDQuMiA0My40IDUzLjYgMzIgNTdDMjAuNiA1My42IDEyIDQ0LjIgMTIgMzFWMTZMMzIgOFoiIGZpbGw9InVybCgjc2hpZWxkKSIvPjxjaXJjbGUgY3g9IjMyIiBjeT0iMzEiIHI9IjExIiBmaWxsPSJub25lIiBzdHJva2U9IiNmZmZmZmYiIHN0cm9rZS13aWR0aD0iNC4yIi8+PGxpbmUgeDE9IjI0LjUiIHkxPSIzOC41IiB4Mj0iMzkuNSIgeTI9IjIzLjUiIHN0cm9rZT0iI2ZmZmZmZiIgc3Ryb2tlLXdpZHRoPSI0LjIiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPjwvc3ZnPg==
 // @downloadURL  https://github.com/chouhsinyo/threads-report-block-pro/raw/main/threads-report-block-pro.user.js
 // @updateURL    https://github.com/chouhsinyo/threads-report-block-pro/raw/main/threads-report-block-pro.user.js
@@ -13,13 +13,14 @@
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_addValueChangeListener
+// @grant        GM_registerMenuCommand
 // @run-at       document-idle
 // ==/UserScript==
 
 (function () {
   'use strict';
 
-  const VERSION = '2.1.0';
+  const VERSION = '2.2.0';
   const STORAGE_KEY = 'trb_pro_state_v2';
   const LEGACY_STORAGE_KEYS = ['state_v2', 'state'];
   const MIN_COOLDOWN_SEC = 5;
@@ -451,6 +452,7 @@
     return {
       version: 2,
       updatedAt: 0,
+      enabled: true,
       queue: [],
       done: {},
       whitelist: [],
@@ -546,18 +548,20 @@
       : [];
     const logs = Array.isArray(raw.logs) ? raw.logs.slice(-MAX_LOGS) : [];
     const validTabs = ['control', 'queue', 'risk', 'logs'];
+    const enabled = typeof raw.enabled === 'boolean' ? raw.enabled : base.enabled;
 
     return {
       ...base,
       version: 2,
       updatedAt: Number(raw.updatedAt) || 0,
+      enabled,
       queue,
       done,
       whitelist,
       reason: resolveReason(raw.reason).id,
       autoMatchReason: Boolean(raw.autoMatchReason),
       stepMode: typeof raw.stepMode === 'boolean' ? raw.stepMode : base.stepMode,
-      auto: typeof raw.auto === 'boolean' ? raw.auto : base.auto,
+      auto: enabled && typeof raw.auto === 'boolean' ? raw.auto : false,
       autoBlockOnly: typeof raw.autoBlockOnly === 'boolean' ? raw.autoBlockOnly : base.autoBlockOnly,
       cooldownMinSec,
       cooldownMaxSec,
@@ -608,6 +612,8 @@
     return {
       ...secondary,
       ...primary,
+      enabled: primary.enabled,
+      auto: primary.enabled ? primary.auto : false,
       updatedAt: Math.max(local.updatedAt || 0, remote.updatedAt || 0),
       queue: [...queueMap.values()],
       done,
@@ -827,6 +833,7 @@
         version: VERSION,
         exportedAt: new Date().toISOString(),
         data: {
+          enabled: s.enabled,
           queue: s.queue,
           done: s.done,
           whitelist: s.whitelist,
@@ -986,11 +993,21 @@
     }), { replace: true });
   }
 
+  function onExternalStateSync(nextState) {
+    const prevEnabled = state.enabled;
+    state = nextState;
+    if (prevEnabled && !state.enabled) {
+      clearStepPrompt(false);
+      stopGrabbing = true;
+    }
+    if (typeof applyEnabledState === 'function') applyEnabledState();
+    render();
+  }
+
   if (HAS_GM && typeof GM_addValueChangeListener === 'function') {
     GM_addValueChangeListener(STORAGE_KEY, (_name, _oldVal, newVal, remote) => {
       if (!remote || !newVal) return;
-      state = migrateState(newVal);
-      render();
+      onExternalStateSync(migrateState(newVal));
     });
   } else if (HAS_CHROME_STORAGE) {
     // 首次非同步還原：直接採用儲存中的權威資料（不再被 defaultState 覆蓋）
@@ -1007,6 +1024,7 @@
       } else {
         extCachedState = state;
       }
+      if (typeof applyEnabledState === 'function') applyEnabledState();
       render();
     });
 
@@ -1017,10 +1035,9 @@
         if (!newVal) return;
         const remote = migrateState(newVal);
         extCachedState = remote;
-        // 遠端分頁或 Popup 更新（例如緊急停止自動模式、刪除佇列、修改白名單）直接同步為最新權威值
-        if ((remote.updatedAt || 0) >= (state.updatedAt || 0) || remote.auto === false) {
-          state = remote;
-          render();
+        // 遠端分頁或 Popup 更新（例如開關啟用/停用、緊急停止自動模式、刪除佇列）直接同步為最新權威值
+        if ((remote.updatedAt || 0) >= (state.updatedAt || 0) || remote.auto === false || remote.enabled !== state.enabled) {
+          onExternalStateSync(remote);
         }
       });
     }
@@ -1028,16 +1045,24 @@
     if (chrome.runtime && chrome.runtime.onMessage) {
       chrome.runtime.onMessage.addListener((req, _sender, sendResponse) => {
         if (!req || typeof req !== 'object') return;
-        if (req.type === 'TRB_TOGGLE_PANEL') {
+        if (req.type === 'TRB_SET_ENABLED') {
+          setEnabled(Boolean(req.enabled));
+          sendResponse({ ok: true, enabled: state.enabled });
+        } else if (req.type === 'TRB_TOGGLE_PANEL') {
+          if (!state.enabled) {
+            sendResponse({ ok: false, enabled: false });
+            return;
+          }
           saveState((s) => ({ ...s, minimized: !s.minimized }), { replace: true });
           applyMinimizedState();
           render();
-          sendResponse({ ok: true, minimized: state.minimized });
+          sendResponse({ ok: true, enabled: true, minimized: state.minimized });
         } else if (req.type === 'TRB_SHOW_PANEL') {
-          saveState((s) => ({ ...s, minimized: false }), { replace: true });
+          saveState((s) => ({ ...s, enabled: true, minimized: false }), { replace: true });
+          applyEnabledState();
           applyMinimizedState();
           render();
-          sendResponse({ ok: true, minimized: false });
+          sendResponse({ ok: true, enabled: true, minimized: false });
         } else if (req.type === 'TRB_STOP_AUTO') {
           setAuto(false, '已從工具列彈窗緊急停止自動模式');
           sendResponse({ ok: true, auto: false });
@@ -1045,6 +1070,7 @@
           sendResponse({
             ok: true,
             version: VERSION,
+            enabled: state.enabled,
             handle: currentHandle(),
             pageState: detectPageState(),
             auto: state.auto,
@@ -1053,6 +1079,12 @@
         }
       });
     }
+  }
+
+  if (typeof GM_registerMenuCommand === 'function') {
+    GM_registerMenuCommand('切換啟用／停用 檢舉＋封鎖 Pro', () => {
+      setEnabled(!state.enabled);
+    });
   }
 
   // =========================================================================
@@ -1748,6 +1780,9 @@
   hostEl.style.right = '18px';
   hostEl.style.bottom = '18px';
   hostEl.style.zIndex = '2147483647';
+  if (!storageHydrated || !state.enabled) {
+    hostEl.style.display = 'none';
+  }
   const shadow = hostEl.attachShadow({ mode: 'open' });
 
   const shadowStyle = document.createElement('style');
@@ -1961,8 +1996,9 @@
           <span>檢舉＋封鎖 Pro</span>
           <span class="trb-ver">v${escapeHtml(VERSION)}</span>
         </div>
-        <div>
+        <div style="display:flex;align-items:center;gap:2px">
           <button class="trb-icon-btn" id="trb-min" title="收合為膠囊">－</button>
+          <button class="trb-icon-btn" id="trb-power-off" title="停用擴充功能（可隨時從工具列圖示或 Tampermonkey 選單重新開啟）">⏻</button>
         </div>
       </div>
 
@@ -2128,6 +2164,24 @@
   }
 
   window.addEventListener('resize', applyPanelPos);
+
+  function applyEnabledState() {
+    const show = storageHydrated && state.enabled !== false;
+    hostEl.style.display = show ? 'block' : 'none';
+  }
+
+  function setEnabled(on) {
+    const enabled = Boolean(on);
+    if (!enabled) {
+      clearStepPrompt(false);
+      stopGrabbing = true;
+    }
+    saveState((s) => ({ ...s, enabled, auto: enabled ? s.auto : false }), { replace: true });
+    addLog(enabled ? '已啟用擴充功能' : '已停用擴充功能（隱藏面板並關閉快捷鍵）', enabled ? 'ok' : 'warn');
+    applyEnabledState();
+    render();
+    if (enabled) msg('擴充功能已啟用', 'ok');
+  }
 
   function applyMinimizedState() {
     panel.classList.toggle('is-minimized', Boolean(state.minimized));
@@ -2342,6 +2396,8 @@
   }
 
   function render() {
+    applyEnabledState();
+    if (!state.enabled) return;
     applyPanelPos();
     applyMinimizedState();
 
@@ -2480,6 +2536,7 @@
     saveState((s) => ({ ...s, minimized: true }), { replace: true });
     applyMinimizedState();
   };
+  panel.querySelector('#trb-power-off').onclick = () => setEnabled(false);
   panel.querySelector('#trb-pill').onclick = () => {
     saveState((s) => ({ ...s, minimized: false }), { replace: true });
     applyMinimizedState();
@@ -2818,7 +2875,7 @@
 
   async function run(withReport) {
     const h = currentHandle();
-    if (!storageHydrated || busy || grabbingFans || !h) return;
+    if (!storageHydrated || !state.enabled || busy || grabbingFans || !h) return;
 
     if (isOwnProfilePage(h)) {
       msg('這是你自己的帳號，已自動保護禁止操作', 'warn');
@@ -2975,9 +3032,9 @@
     next();
   }
 
-  // 全域快捷鍵（支援 Shadow DOM 焦點判斷，排除修飾鍵與輸入狀態）
+  // 全域快捷鍵（停用時完全不攔截；支援 Shadow DOM 焦點判斷，排除修飾鍵與輸入狀態）
   document.addEventListener('keydown', (e) => {
-    if (e.isComposing) return;
+    if (!storageHydrated || !state.enabled || e.isComposing) return;
 
     if (e.key === 'Escape') {
       if (pendingStepResolve) { clearStepPrompt(false); return; }
@@ -3032,7 +3089,7 @@
 
   setInterval(() => {
     onRouteChange();
-    if (!storageHydrated) return;
+    if (!storageHydrated || !state.enabled) return;
 
     const h = currentHandle();
     const pState = detectPageState();

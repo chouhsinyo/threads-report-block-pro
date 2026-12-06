@@ -34,9 +34,10 @@ if (pkg.version !== version) {
   fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + '\n', 'utf8');
 }
 
-// 3. Validate syntax of generated content.js & popup.js
+// 3. Validate syntax of generated content.js, popup.js & background.js
 execFileSync(process.execPath, ['--check', extContent], { stdio: 'inherit' });
 execFileSync(process.execPath, ['--check', path.join(extDir, 'popup.js')], { stdio: 'inherit' });
+execFileSync(process.execPath, ['--check', path.join(extDir, 'background.js')], { stdio: 'inherit' });
 
 // 4. Cross-platform ZIP packaging (Linux/macOS zip, Windows PowerShell Compress-Archive)
 function buildZip(sourceDir, outZip) {

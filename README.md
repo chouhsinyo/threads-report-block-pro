@@ -22,7 +22,7 @@
 <a id="繁體中文"></a>
 ## 繁體中文
 
-全新設計的 Threads 網頁版檢舉與封鎖輔助工作台（`v2.1.0`），單一原始碼同時支援 **Chrome / Edge Manifest V3 瀏覽器擴充功能** 與 **Tampermonkey 使用者腳本**。
+全新設計的 Threads 網頁版檢舉與封鎖輔助工作台（`v2.2.0`），單一原始碼同時支援 **Chrome / Edge Manifest V3 瀏覽器擴充功能** 與 **Tampermonkey 使用者腳本**。
 
 > 本專案基於 [davidberger1210/threads-report-block](https://github.com/davidberger1210/threads-report-block)（MIT License）全面重構並獨立維護。
 
@@ -40,7 +40,7 @@
 1. 點上方連結下載 `threads-report-block-pro-extension.zip` 並解壓縮成一個資料夾。
 2. 瀏覽器網址列輸入 `chrome://extensions`（Edge 請輸入 `edge://extensions`）。
 3. 打開右上角 **「開發人員模式」** → 點擊 **「載入未封裝項目」** → 選擇剛解壓縮的資料夾即完成安裝。
-4. 打開 <https://www.threads.com/>，右下角就會出現浮動工作台，工具列圖示亦可一鍵展開或緊急停止。
+4. 打開 <https://www.threads.com/>，右下角就會出現浮動工作台；點擊瀏覽器右上角擴充功能圖示可**隨時一鍵開關啟用／停用**（免重整頁面，圖示自動顯示 `OFF` / `AUTO` 徽章）。
 
 #### 方式 B：Tampermonkey 使用者腳本（點連結直接一鍵安裝與自動更新）
 
@@ -54,20 +54,24 @@
 
 ### 核心特色與高成功率設計（目標 90%+）
 
-1. **高成功率自動化引擎**
+1. **一鍵開關與零干擾模式**
+   - **主開關即時切換（跨分頁同步，免重新整理）**：點瀏覽器工具列圖示切換總開關，或點浮動面板右上角 `⏻` 按鈕（Tampermonkey 亦可從外掛選單「切換啟用／停用」操作）。
+   - **停用即完全隱身**：關閉後立即隱藏所有 Threads 分頁的浮動面板、停止自動模式、停用全域快捷鍵與背景偵測（零 CPU 佔用），工具列圖示會顯示灰色 `OFF` 徽章；重新開啟即刻恢復。
+
+2. **高成功率自動化引擎**
    - **信心分數 4 層選單定位**：綜合「粉絲同行最右側」、「`aria-label` 更多標籤」、「3 圓點 SVG 幾何特徵」評分定位 `⋯` 按鈕，並明確排除 IG 連結、通知鈴鐺與分享鈕，徹底防誤點。
    - **狀態機檢舉精靈**：動態辨識最上層 Dialog 畫面，自動適應 Meta A/B Test（跳過中間頁、守則說明頁、radio＋下一步、成功頁直接封鎖捷徑），並自動過濾零寬字元與標點差異。
    - **自動重試與封鎖驗證**：單次暫時性失敗自動清理殘留視窗並以合成事件重試；封鎖後嚴格驗證頂部出現「解除封鎖 / Unblock」，絕不掃描貼文內容避免誤判。
    - **高效能零卡頓**：先以廉價純文字預篩再檢查可見度，搭配 Chrome 原生 Navigation API 做到 0ms SPA 換頁偵測。
 
-2. **全新 Shadow DOM 雙形態工作台**
+3. **全新 Shadow DOM 雙形態工作台**
    - **徹底樣式隔離**：整個 UI 封裝於 Shadow DOM 內，Threads 改版樣式不會跑版，也不會被 DOM 查詢誤掃自身按鈕。
    - **雙形態切換**：收合變身超迷你**懸浮膠囊**（顯示進度＋自動模式呼吸燈）；展開為 **4 分頁工作台（操作 / 佇列 / 風控 / 日誌）**，支援拖曳與視窗縮放自動防跑版。
    - **即時步驟追蹤器與成功率徽章**：即時顯示 `1.開選單 → 2.檢舉 → 3.封鎖 → 4.驗證` 狀態與累計成功率。
    - **逐步確認紅框高亮**：每一步以脈衝紅框標示目標元素，按 `Enter` 確認、`Esc` 取消；清空按鈕採內嵌兩段式確認，不再被原生對話框阻擋。
    - **完整佇列管理與備份**：一鍵剪貼簿貼上、拖放 `.txt`/`.csv` 匯入、即時搜尋篩選、依備註自動匹配檢舉理由、失敗一鍵重試、CSV 匯出（含 UTF-8 BOM 與公式注入防護）、完整設定 JSON 匯出／還原。
 
-3. **多層風控與防誤傷機制**
+4. **多層風控與防誤傷機制**
    - **隨機冷卻與抖動（Jitter）**：預設每筆 8～14 秒隨機冷卻（強制下限 `>= 5` 秒），點擊間隔隨機浮動。
    - **限流即時熔斷＋連續失敗熔斷＋每小時上限**：偵測到 Threads 限流提示或連敗達門檻立刻停止；擴充功能工具列 Popup 亦提供**一鍵緊急停止全部 Threads 分頁**。
    - **白名單＋本人帳號自動保護**：自動偵測登入者本人主頁鎖定操作，主頁亦可一鍵「＋白名單」；繁中／簡中／英文三語介面全面支援。
@@ -88,7 +92,7 @@
 <a id="english"></a>
 ## English
 
-**Threads Report & Block Pro** (`v2.1.0`) is a redesigned, high-reliability moderation workbench for Threads web (`threads.com` / `threads.net`). A single codebase builds both a **Manifest V3 Chrome/Edge Extension** and a **Tampermonkey Userscript**.
+**Threads Report & Block Pro** (`v2.2.0`) is a redesigned, high-reliability moderation workbench for Threads web (`threads.com` / `threads.net`). A single codebase builds both a **Manifest V3 Chrome/Edge Extension** and a **Tampermonkey Userscript**.
 
 > Forked & independently rewritten from [davidberger1210/threads-report-block](https://github.com/davidberger1210/threads-report-block) under the MIT License.
 
@@ -106,7 +110,7 @@
 1. Download and unzip `threads-report-block-pro-extension.zip`.
 2. Open `chrome://extensions` (or `edge://extensions`) and enable **Developer mode**.
 3. Click **Load unpacked** and select the extracted folder.
-4. Visit <https://www.threads.com/> — the floating workbench appears in the bottom-right corner, and the toolbar icon provides live status + an emergency stop button.
+4. Visit <https://www.threads.com/> — the floating workbench appears in the bottom-right corner; click the toolbar icon anytime to **toggle the extension ON/OFF instantly** (no page reload needed, with live `OFF` / `AUTO` toolbar badge).
 
 #### Option B: Tampermonkey Userscript (1-Click Install & Auto-Update)
 
@@ -118,20 +122,24 @@
 
 ### Key Features
 
-1. **90%+ Reliability Automation Engine**
+1. **Instant Master ON/OFF Switch (Zero-Interference Mode)**
+   - **1-Click Global Toggle**: Flip the master switch in the Extension Toolbar Popup, click the `⏻` power button in the floating dock header, or use the Tampermonkey menu command — syncs across all open Threads tabs immediately with zero page reload.
+   - **Clean Standby**: When disabled, hides the floating workbench across all tabs, stops auto mode, disables global shortcuts and background polling (zero CPU usage), and shows a gray `OFF` badge on the toolbar icon.
+
+2. **90%+ Reliability Automation Engine**
    - **Confidence-Scored 4-Layer Menu Locator**: Combines followers-row alignment, `aria-label` ("More") matching, and 3-dot SVG geometry while explicitly excluding Instagram links, notification bells, and share icons.
    - **State-Machine Report Wizard**: Dynamically inspects the active dialog to handle Meta A/B variations (skipped steps, guidelines confirmation pages, radio + Next flows, and direct block shortcuts on the thank-you screen) across **Traditional Chinese, Simplified Chinese, and English**.
    - **Auto-Retry & Strict Verification**: Automatically dismisses stuck overlays and retries transient UI delays; verifies the profile header switches to **Unblock** (never false-positives on bio/post text).
    - **Zero-Lag SPA Tracking**: Pre-filters DOM nodes via cheap `textContent` checks before layout queries and hooks Chrome's native `Navigation API` for instant route updates.
 
-2. **Redesigned Shadow DOM Workbench UI**
+3. **Redesigned Shadow DOM Workbench UI**
    - **Complete Style & DOM Isolation**: Mounted inside Shadow DOM so Threads' StyleX styles never break the UI and page queries never match panel buttons.
    - **Dual Mode**: Collapses into a compact floating pill (progress + auto pulse indicator) and expands into a draggable **4-tab glassmorphic workbench (`Control / Queue / Risk / Logs`)**.
    - **Live Stepper & Success-Rate Badge**: Real-time stage indicator (`Menu → Report → Block → Verify`) and live accuracy percentage.
    - **Visual Step Confirmation**: Highlights target buttons on Threads with a pulsing red outline (`Enter` to confirm, `Esc` to cancel); inline two-click clear confirmation with zero native `confirm()` popups.
    - **Queue Management & Backups**: 1-click clipboard import, `.txt`/`.csv` drag-and-drop, live search/filter, optional auto-reason matching from notes, 1-click retry failed, CSV export (UTF-8 BOM + spreadsheet formula-injection protection), and full JSON backup export/restore.
 
-3. **Account Safety & Anti-Mistake Guards**
+4. **Account Safety & Anti-Mistake Guards**
    - **Randomized Cooldown & Jitter**: Default 8–14s random cooldown (hard floor `>= 5s`) plus randomized click intervals.
    - **Rate-Limit Circuit Breaker & Hourly Cap**: Immediately halts auto mode on rate-limit alerts or consecutive failures; includes a **cross-tab Emergency Stop button** in the Extension Toolbar Popup.
    - **Whitelist & Own-Profile Auto-Lock**: Automatically detects and locks your own profile (`Edit profile` / logged-in handle) plus 1-click "+Whitelist" protection.
