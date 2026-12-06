@@ -427,8 +427,9 @@ test('exportRemainingText outputs only non-done, non-whitelisted accounts', () =
   assert.equal(text, 'https://www.threads.com/@a spam');
 });
 
-test('enabled toggle defaults to true, forces auto=false when disabled, and merges safely across tabs', () => {
+test('enabled toggle defaults to true, block-only is default mode, and merges safely across tabs', () => {
   assert.equal(core.defaultState().enabled, true);
+  assert.equal(core.defaultState().autoBlockOnly, true);
 
   const disabled = core.migrateState({ enabled: false, auto: true, updatedAt: 1000 });
   assert.equal(disabled.enabled, false);
@@ -439,8 +440,13 @@ test('enabled toggle defaults to true, forces auto=false when disabled, and merg
   assert.equal(merged.enabled, false);
   assert.equal(merged.auto, false);
 
-  // Legacy state without enabled field defaults to true
-  assert.equal(core.migrateState({ queue: [] }).enabled, true);
+  // Legacy state without enabled/autoBlockOnly fields defaults to enabled=true, autoBlockOnly=true
+  const legacyDefaults = core.migrateState({ queue: [] });
+  assert.equal(legacyDefaults.enabled, true);
+  assert.equal(legacyDefaults.autoBlockOnly, true);
+
+  // Explicit opt-in to report+block auto mode is preserved
+  assert.equal(core.migrateState({ autoBlockOnly: false }).autoBlockOnly, false);
 });
 
 test('extension/manifest.json is valid MV3, minimal permissions, background worker, and version-synced', () => {

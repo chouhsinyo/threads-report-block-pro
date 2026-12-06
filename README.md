@@ -22,7 +22,7 @@
 <a id="繁體中文"></a>
 ## 繁體中文
 
-全新設計的 Threads 網頁版檢舉與封鎖輔助瀏覽器擴充功能（`v2.2.0`，Manifest V3，適用 Chrome / Edge / Brave）。
+全新設計的 Threads 網頁版封鎖與檢舉輔助瀏覽器擴充功能（`v2.2.1`，Manifest V3，適用 Chrome / Edge / Brave，**預設為只封鎖模式**，需要時亦可一鍵檢舉＋封鎖）。
 
 > 本專案基於 [davidberger1210/threads-report-block](https://github.com/davidberger1210/threads-report-block)（MIT License）全面重構並獨立維護。
 
@@ -45,7 +45,8 @@
 
 ### 核心特色與高成功率設計（目標 90%+）
 
-1. **一鍵開關與零干擾模式**
+1. **預設只封鎖模式＋一鍵開關零干擾**
+   - **安全預設只封鎖**：主按鈕與自動連續模式預設皆為**「只封鎖（不送檢舉）」**，避免未查證即送出檢舉造成誤傷或觸發平台檢舉風控；確認違規時仍可一鍵點擊「檢舉＋封鎖」或取消勾選自動只封鎖。
    - **主開關即時切換（跨分頁同步，免重新整理）**：點瀏覽器工具列擴充功能圖示切換總開關，或點浮動面板右上角 `⏻` 按鈕即可停用。
    - **停用即完全隱身**：關閉後立即隱藏所有 Threads 分頁的浮動面板、停止自動模式、停用全域快捷鍵與背景偵測（零 CPU 佔用），工具列圖示顯示灰色 `OFF` 徽章；重新開啟即刻恢復。
 
@@ -71,10 +72,10 @@
 
 | 快捷鍵 | 功能 |
 |---|---|
+| `B` | 手動執行「只封鎖」（預設模式，非自動模式） |
+| `R` | 手動執行「檢舉＋封鎖」（非自動模式） |
 | `J` | 跳到佇列下一個待處理帳號 |
 | `K` | 略過目前帳號並跳下一個 |
-| `R` | 手動執行「檢舉＋封鎖」（非自動模式） |
-| `B` | 手動執行「只封鎖」（非自動模式） |
 | `Enter` | 逐步模式：確認點擊紅框高亮按鈕 |
 | `Esc` | 取消逐步確認 / 停止抓粉絲 / 立即停止自動模式 |
 
@@ -83,7 +84,7 @@
 <a id="english"></a>
 ## English
 
-**Threads Report & Block Pro** (`v2.2.0`) is a redesigned, high-reliability Manifest V3 browser extension for Threads web (`threads.com` / `threads.net`), compatible with Chrome, Edge, and Brave.
+**Threads Report & Block Pro** (`v2.2.1`) is a redesigned, high-reliability Manifest V3 browser extension for Threads web (`threads.com` / `threads.net`), compatible with Chrome, Edge, and Brave. **Defaults safely to Block-Only mode**, with optional one-click Report + Block when needed.
 
 > Forked & independently rewritten from [davidberger1210/threads-report-block](https://github.com/davidberger1210/threads-report-block) under the MIT License.
 
@@ -106,7 +107,8 @@
 
 ### Key Features
 
-1. **Instant Master ON/OFF Switch (Zero-Interference Mode)**
+1. **Block-Only by Default + Instant Master ON/OFF Switch**
+   - **Safe Block-Only Default**: Both the primary action button and Auto Mode default to **Block Only (no report sent)** to prevent accidental false reports; you can still click **Report + Block** anytime or toggle Auto Mode to include reporting.
    - **1-Click Global Toggle**: Flip the master switch in the Extension Toolbar Popup or click the `⏻` power button in the floating dock header — syncs across all open Threads tabs immediately with zero page reload.
    - **Clean Standby**: When disabled, hides the floating workbench across all tabs, stops auto mode, disables global shortcuts and background polling (zero CPU usage), and shows a gray `OFF` badge on the toolbar icon.
 
@@ -133,10 +135,10 @@
 
 | Key | Action |
 |---|---|
+| `B` | Run **Block Only** on current profile (default mode, manual) |
+| `R` | Run **Report + Block** on current profile (manual) |
 | `J` | Jump to next pending account in queue |
 | `K` | Mark current account as skipped and move to next |
-| `R` | Run **Report + Block** on current profile (manual mode) |
-| `B` | Run **Block Only** on current profile (manual mode) |
 | `Enter` | Step mode: confirm clicking the highlighted element |
 | `Esc` | Cancel step prompt / stop follower grab / immediately stop auto mode |
 
