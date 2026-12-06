@@ -2,8 +2,10 @@
   "manifest_version": 3,
   "name": "Threads 檢舉＋封鎖小幫手 Pro",
   "short_name": "Threads封鎖Pro",
-  "version": "2.0.0",
-  "description": "在 Threads 網頁版提供檢舉＋封鎖輔助工作台：狀態機高成功率流程、白名單保護、風控熔斷、隨機冷卻、失敗重試、CSV 匯出與繁簡英多語系介面。",
+  "version": "2.1.0",
+  "description": "Threads 網頁版檢舉＋封鎖輔助工作台：Shadow DOM 隔離介面、狀態機高成功率流程、白名單與本人保護、風控熔斷、隨機冷卻、失敗重試與多語系介面。",
+  "homepage_url": "https://github.com/chouhsinyo/threads-report-block-pro",
+  "minimum_chrome_version": "102",
   "icons": {
     "16": "icons/icon16.png",
     "32": "icons/icon32.png",

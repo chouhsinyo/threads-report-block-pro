@@ -4,7 +4,7 @@ const STORAGE_KEY = 'trb_pro_state_v2';
 
 function summarizeState(state) {
   if (!state || typeof state !== 'object') {
-    return { pending: 0, done: 0, rate: '--' };
+    return { pending: 0, done: 0, rate: '--', auto: false };
   }
   const queue = Array.isArray(state.queue) ? state.queue : [];
   const doneMap = state.done && typeof state.done === 'object' ? state.done : {};
@@ -29,7 +29,25 @@ function summarizeState(state) {
     pending,
     done: ok,
     rate: attempts > 0 ? `${Math.round((ok / attempts) * 100)}%` : '--',
+    auto: Boolean(state.auto),
   };
+}
+
+function renderPopupState(rawState) {
+  const summary = summarizeState(rawState);
+  document.getElementById('s-pending').textContent = String(summary.pending);
+  document.getElementById('s-done').textContent = String(summary.done);
+
+  const rateEl = document.getElementById('s-rate');
+  rateEl.textContent = summary.rate;
+  rateEl.classList.remove('ok', 'warn');
+  if (summary.rate !== '--') {
+    const pct = parseInt(summary.rate, 10);
+    rateEl.classList.add(pct >= 90 ? 'ok' : 'warn');
+  }
+
+  const banner = document.getElementById('auto-banner');
+  if (banner) banner.classList.toggle('is-on', summary.auto);
 }
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -38,15 +56,27 @@ document.addEventListener('DOMContentLoaded', () => {
   if (verEl) verEl.textContent = `v${manifest.version} · 本機運作不傳送資料`;
 
   chrome.storage.local.get([STORAGE_KEY], (items) => {
-    const summary = summarizeState(items?.[STORAGE_KEY]);
-    document.getElementById('s-pending').textContent = String(summary.pending);
-    document.getElementById('s-done').textContent = String(summary.done);
-    const rateEl = document.getElementById('s-rate');
-    rateEl.textContent = summary.rate;
-    if (summary.rate !== '--') {
-      const pct = parseInt(summary.rate, 10);
-      rateEl.classList.add(pct >= 90 ? 'ok' : 'warn');
-    }
+    renderPopupState(items?.[STORAGE_KEY]);
+  });
+
+  if (chrome.storage.onChanged) {
+    chrome.storage.onChanged.addListener((changes, areaName) => {
+      if (areaName === 'local' && changes[STORAGE_KEY]) {
+        renderPopupState(changes[STORAGE_KEY].newValue);
+      }
+    });
+  }
+
+  document.getElementById('btn-stop-auto').addEventListener('click', () => {
+    const hint = document.getElementById('status-hint');
+    chrome.storage.local.get([STORAGE_KEY], (items) => {
+      const cur = items?.[STORAGE_KEY] || {};
+      const next = { ...cur, auto: false, updatedAt: Date.now() };
+      chrome.storage.local.set({ [STORAGE_KEY]: next }, () => {
+        renderPopupState(next);
+        hint.textContent = '已緊急停止全部 Threads 分頁的自動連續模式。';
+      });
+    });
   });
 
   document.getElementById('btn-toggle').addEventListener('click', () => {

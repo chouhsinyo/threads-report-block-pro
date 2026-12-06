@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Threads 檢舉＋封鎖小幫手 Pro
 // @namespace    chouhsinyo/threads-report-block-pro
-// @version      2.0.0
-// @description  全新設計的 Threads 網頁版檢舉＋封鎖工作台：狀態機檢舉引擎、4 層選單容錯定位、自動重試與驗證（目標成功率 90%+）、白名單、風控熔斷、隨機冷卻與繁簡英多語系支援。
+// @version      2.1.0
+// @description  全新設計的 Threads 網頁版檢舉＋封鎖工作台：Shadow DOM 隔離介面、信心分數選單定位、狀態機檢舉引擎、自動重試與封鎖驗證（目標成功率 90%+）、白名單與本人帳號保護、風控熔斷與多語系支援。
 // @icon         data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0Ij48ZGVmcz48bGluZWFyR3JhZGllbnQgaWQ9ImJnIiB4MT0iMCIgeTE9IjAiIHgyPSIxIiB5Mj0iMSI+PHN0b3Agb2Zmc2V0PSIwJSIgc3RvcC1jb2xvcj0iIzFmMjIyOCIvPjxzdG9wIG9mZnNldD0iMTAwJSIgc3RvcC1jb2xvcj0iIzExMTIxNiIvPjwvbGluZWFyR3JhZGllbnQ+PGxpbmVhckdyYWRpZW50IGlkPSJzaGllbGQiIHgxPSIwIiB5MT0iMCIgeDI9IjEiIHkyPSIxIj48c3RvcCBvZmZzZXQ9IjAlIiBzdG9wLWNvbG9yPSIjZmY2YjZiIi8+PHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjYzkyYTJhIi8+PC9saW5lYXJHcmFkaWVudD48L2RlZnM+PHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTQiIGZpbGw9InVybCgjYmcpIi8+PHBhdGggZD0iTTMyIDhMNTIgMTZWMzFDNTIgNDQuMiA0My40IDUzLjYgMzIgNTdDMjAuNiA1My42IDEyIDQ0LjIgMTIgMzFWMTZMMzIgOFoiIGZpbGw9InVybCgjc2hpZWxkKSIvPjxjaXJjbGUgY3g9IjMyIiBjeT0iMzEiIHI9IjExIiBmaWxsPSJub25lIiBzdHJva2U9IiNmZmZmZmYiIHN0cm9rZS13aWR0aD0iNC4yIi8+PGxpbmUgeDE9IjI0LjUiIHkxPSIzOC41IiB4Mj0iMzkuNSIgeTI9IjIzLjUiIHN0cm9rZT0iI2ZmZmZmZiIgc3Ryb2tlLXdpZHRoPSI0LjIiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPjwvc3ZnPg==
 // @downloadURL  https://github.com/chouhsinyo/threads-report-block-pro/raw/main/threads-report-block-pro.user.js
 // @updateURL    https://github.com/chouhsinyo/threads-report-block-pro/raw/main/threads-report-block-pro.user.js
@@ -19,7 +19,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '2.0.0';
+  const VERSION = '2.1.0';
   const STORAGE_KEY = 'trb_pro_state_v2';
   const LEGACY_STORAGE_KEYS = ['state_v2', 'state'];
   const MIN_COOLDOWN_SEC = 5;
@@ -130,7 +130,9 @@
   const UI_TEXT = {
     followersPattern: /位粉絲|位追蹤者|位粉丝|位关注者|\bfollowers?\b/i,
     followActionPattern: /^(追蹤|追蹤對方|追蹤中|已追蹤|关注|回关|已关注|follow|follow back|following|requested)$/i,
-    moreAriaPattern: /更多|更多選項|更多选项|more/i,
+    editProfile: ['編輯個人檔案', '编辑个人主页', '编辑主页', '编辑个人资料', 'Edit profile'],
+    moreAriaPattern: /更多|更多選項|更多选项|\bmore\b/i,
+    nonMenuAriaPattern: /instagram|通知|鈴鐺|铃铛|分享|轉發|转发|訊息|消息|search|notif|bell|share|message/i,
     report: ['檢舉', '舉報', '举报', 'Report'],
     block: ['封鎖', '拉黑', '屏蔽', 'Block'],
     unblock: ['解除封鎖', '取消封鎖', '取消拉黑', '取消屏蔽', 'Unblock'],
@@ -140,7 +142,7 @@
       '你已拉黑',
       '你已屏蔽',
       'You blocked',
-      'is blocked',
+      'This account is blocked',
     ],
     reportProfile: [
       '檢舉個人檔案',
@@ -160,6 +162,7 @@
       "It's posting content that shouldn't be on Threads",
     ],
     submitReport: ['提交檢舉', '送出檢舉', '提交举报', 'Submit report'],
+    nextStep: ['下一步', '繼續', '继续', 'Next', 'Continue'],
     reportSuccess: [
       '謝謝你的意見回饋',
       '謝謝你檢舉這個個人檔案',
@@ -200,7 +203,7 @@
   };
 
   // =========================================================================
-  // 2. 純邏輯核心（零 DOM 依賴，100% 可單元測試）
+  // 2. 純邏輯核心（零 DOM 依賴，100% 單元測試覆蓋）
   // =========================================================================
   function escapeHtml(str) {
     return String(str ?? '')
@@ -267,14 +270,30 @@
     return resolveReason(fallbackId).id;
   }
 
-  // 狀態機純決策函式：根據目前最上層 Dialog 的可見文字與按鈕決定下一步
-  // snapshot = { dialogText: string, buttons: string[], handle?: string }
-  function decideReportWizardAction(snapshot, reasonOrId, { wantBlockShortcut = false } = {}) {
+  // 候選選單按鈕評分函式（純邏輯，方便測試）：防止誤點 IG / 鈴鐺 / 分享
+  function scoreMenuCandidate({ inFollowersRow, isRightmostInRow, hasMoreAria, hasThreeDotSvg, isAnchor, ariaLabel }) {
+    if (isAnchor) return -100;
+    if (ariaLabel && UI_TEXT.nonMenuAriaPattern.test(ariaLabel)) return -100;
+    let score = 0;
+    if (inFollowersRow) score += 35;
+    if (isRightmostInRow) score += 25;
+    if (hasMoreAria) score += 50;
+    if (hasThreeDotSvg) score += 45;
+    return score;
+  }
+
+  // 狀態機純決策函式：根據目前最上層 Dialog 的可見文字、按鈕與是否已選取 radio 決定下一步
+  function decideReportWizardAction(
+    snapshot,
+    reasonOrId,
+    { wantBlockShortcut = false, triedBlockShortcut = false } = {}
+  ) {
     const reason = resolveReason(reasonOrId);
     const dialogText = normalizeUiText(snapshot?.dialogText || '');
     const buttons = Array.isArray(snapshot?.buttons) ? snapshot.buttons : [];
+    const hasSelectedOption = Boolean(snapshot?.hasSelectedOption);
 
-    // 1. 優先偵測限流
+    // 1. 最高優先：偵測限流
     if (UI_TEXT.rateLimit.some((kw) => dialogText.toLowerCase().includes(kw.toLowerCase()))) {
       return { action: 'rate_limit', label: '偵測到限流提示' };
     }
@@ -284,7 +303,7 @@
       dialogText.toLowerCase().includes(normalizeUiText(kw).toLowerCase())
     );
     if (isSuccessPage) {
-      if (wantBlockShortcut) {
+      if (wantBlockShortcut && !triedBlockShortcut) {
         const blockBtn = buttons.find((b) => {
           const clean = normalizeUiText(b);
           return (
@@ -315,7 +334,15 @@
       }
     }
 
-    // 4. 畫面上已直接出現使用者選擇的目標理由（支援跳過中間頁的 A/B test）
+    // 4. 若已選中 radio 選項且畫面上有「下一步 / Next」按鈕，按「下一步」
+    if (hasSelectedOption) {
+      const nextBtn = buttons.find((b) => matchUiCandidates(b, UI_TEXT.nextStep));
+      if (nextBtn) {
+        return { action: 'click', targetText: nextBtn, label: `確認下一步（${nextBtn}）` };
+      }
+    }
+
+    // 5. 畫面上已直接出現使用者選擇的目標理由（支援跳過中間頁的 A/B test）
     const exactReasonBtn = buttons.find((b) => matchUiCandidates(b, reason.matchers));
     if (exactReasonBtn) {
       return { action: 'click', targetText: exactReasonBtn, label: reason.label };
@@ -329,13 +356,13 @@
       }
     }
 
-    // 5. 第一層：檢舉個人檔案
+    // 6. 第一層：檢舉個人檔案
     const reportProfileBtn = buttons.find((b) => matchUiCandidates(b, UI_TEXT.reportProfile));
     if (reportProfileBtn) {
       return { action: 'click', targetText: reportProfileBtn, label: '檢舉個人檔案' };
     }
 
-    // 6. 第二層：該帳號發佈的內容不應該顯示在 Threads 上（非 directOnFirstPage 理由才進這層）
+    // 7. 第二層：該帳號發佈的內容不應該顯示在 Threads 上（非 directOnFirstPage 理由才進這層）
     if (!reason.directOnFirstPage) {
       const shouldntBtn = buttons.find((b) => matchUiCandidates(b, UI_TEXT.shouldntBeOnThreads));
       if (shouldntBtn) {
@@ -423,6 +450,7 @@
   function defaultState() {
     return {
       version: 2,
+      updatedAt: 0,
       queue: [],
       done: {},
       whitelist: [],
@@ -522,6 +550,7 @@
     return {
       ...base,
       version: 2,
+      updatedAt: Number(raw.updatedAt) || 0,
       queue,
       done,
       whitelist,
@@ -547,34 +576,44 @@
     };
   }
 
-  function mergeState(localState, remoteState) {
+  // 時間戳導向合併：以 updatedAt 較新者作為設定主導，避免未載入預設值蓋掉使用者儲存設定
+  function mergeState(localState, remoteState, { preferRemote = false } = {}) {
     const local = migrateState(localState);
     const remote = migrateState(remoteState);
 
+    const remoteWins = preferRemote || (remote.updatedAt || 0) >= (local.updatedAt || 0);
+    const primary = remoteWins ? remote : local;
+    const secondary = remoteWins ? local : remote;
+
+    // 合併佇列與處理紀錄（保留較新處理結果，避免多分頁同時處理時丟失紀錄）
     const queueMap = new Map();
-    for (const q of remote.queue) queueMap.set(q.handle, q);
-    for (const q of local.queue) {
+    for (const q of primary.queue) queueMap.set(q.handle, q);
+    for (const q of secondary.queue) {
       if (!queueMap.has(q.handle)) queueMap.set(q.handle, q);
       else if (q.note && !queueMap.get(q.handle).note) queueMap.set(q.handle, q);
     }
 
-    const done = { ...remote.done };
-    for (const [h, entry] of Object.entries(local.done)) {
+    const done = { ...secondary.done };
+    for (const [h, entry] of Object.entries(primary.done)) {
       if (!done[h] || (entry.at || 0) >= (done[h].at || 0)) {
         done[h] = entry;
       }
     }
 
-    const whitelist = [...new Set([...remote.whitelist, ...local.whitelist])];
-    const tsSet = [...new Set([...remote.actionTimestamps, ...local.actionTimestamps])].sort((a, b) => a - b).slice(-200);
+    const whitelist = [...new Set([...primary.whitelist, ...secondary.whitelist])];
+    const tsSet = [...new Set([...primary.actionTimestamps, ...secondary.actionTimestamps])]
+      .sort((a, b) => a - b)
+      .slice(-200);
 
     return {
-      ...remote,
-      ...local,
+      ...secondary,
+      ...primary,
+      updatedAt: Math.max(local.updatedAt || 0, remote.updatedAt || 0),
       queue: [...queueMap.values()],
       done,
       whitelist,
       actionTimestamps: tsSet,
+      logs: primary.logs.length ? primary.logs : secondary.logs,
       lastAction: Math.max(local.lastAction || 0, remote.lastAction || 0),
     };
   }
@@ -780,6 +819,51 @@
       .join('\n');
   }
 
+  function serializeBackupJson(st) {
+    const s = migrateState(st);
+    return JSON.stringify(
+      {
+        format: 'threads-report-block-pro-backup',
+        version: VERSION,
+        exportedAt: new Date().toISOString(),
+        data: {
+          queue: s.queue,
+          done: s.done,
+          whitelist: s.whitelist,
+          reason: s.reason,
+          autoMatchReason: s.autoMatchReason,
+          stepMode: s.stepMode,
+          autoBlockOnly: s.autoBlockOnly,
+          cooldownMinSec: s.cooldownMinSec,
+          cooldownMaxSec: s.cooldownMaxSec,
+          autoRetries: s.autoRetries,
+          maxConsecutiveFailures: s.maxConsecutiveFailures,
+          maxGrabFollowers: s.maxGrabFollowers,
+          hourlySoftLimit: s.hourlySoftLimit,
+        },
+      },
+      null,
+      2
+    );
+  }
+
+  function parseBackupJson(rawText, currentState) {
+    const obj = JSON.parse(rawText);
+    const payload = obj && typeof obj === 'object' && obj.data && typeof obj.data === 'object' ? obj.data : obj;
+    if (!payload || typeof payload !== 'object' || (!Array.isArray(payload.queue) && !Array.isArray(payload.whitelist))) {
+      throw new Error('備份檔格式不正確');
+    }
+    const base = migrateState(currentState);
+    const incoming = migrateState(payload);
+    // 匯入備份一律關閉 auto，避免匯入後立刻開跑
+    return {
+      ...base,
+      ...incoming,
+      auto: false,
+      updatedAt: Date.now(),
+    };
+  }
+
   const __core = {
     VERSION,
     REASONS,
@@ -791,6 +875,7 @@
     normalizeHandle,
     resolveReason,
     inferReasonFromNote,
+    scoreMenuCandidate,
     decideReportWizardAction,
     parseList,
     parseWhitelist,
@@ -810,6 +895,8 @@
     computeNextCooldownMs,
     exportRecordsCsv,
     exportRemainingText,
+    serializeBackupJson,
+    parseBackupJson,
   };
 
   if (typeof module !== 'undefined' && module.exports) {
@@ -817,16 +904,17 @@
     return;
   }
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
-  if (document.getElementById('trb-pro-root')) return;
+  if (document.getElementById('trb-pro-host')) return;
 
   // =========================================================================
-  // 3. 儲存與跨分頁同步層（同時支援 Chrome Extension MV3 與 Tampermonkey）
+  // 3. 儲存與跨分頁同步層（修復 Chrome Extension 非同步載入競態）
   // =========================================================================
   const HAS_GM = typeof GM_getValue === 'function' && typeof GM_setValue === 'function';
   const HAS_CHROME_STORAGE =
     typeof chrome !== 'undefined' && Boolean(chrome.storage && chrome.storage.local);
 
   let extCachedState = null;
+  let storageHydrated = HAS_GM || !HAS_CHROME_STORAGE;
 
   function readStoredState() {
     if (HAS_GM) {
@@ -870,12 +958,21 @@
   let state = readStoredState();
 
   function saveState(mutator, { replace = false } = {}) {
+    // 擴充功能首次載入尚未完成時，先不覆寫遠端儲存，避免把既有設定洗掉
+    if (!storageHydrated && !replace) {
+      if (typeof mutator === 'function') {
+        const next = mutator(state) || state;
+        state = migrateState({ ...next, updatedAt: Date.now() });
+      }
+      return state;
+    }
+
     if (typeof mutator === 'function') {
       const base = replace ? state : mergeState(state, readStoredState());
       const next = mutator(base) || base;
-      state = migrateState(next);
+      state = migrateState({ ...next, updatedAt: Date.now() });
     } else {
-      state = migrateState(state);
+      state = migrateState({ ...state, updatedAt: Date.now() });
     }
     writeStoredState(state);
     return state;
@@ -886,29 +983,31 @@
     saveState((s) => ({
       ...s,
       logs: [...(s.logs || []), { time, level, text }].slice(-MAX_LOGS),
-    }));
+    }), { replace: true });
   }
 
   if (HAS_GM && typeof GM_addValueChangeListener === 'function') {
     GM_addValueChangeListener(STORAGE_KEY, (_name, _oldVal, newVal, remote) => {
       if (!remote || !newVal) return;
-      state = mergeState(state, newVal);
-      if (newVal.auto === false) state.auto = false;
+      state = migrateState(newVal);
       render();
     });
   } else if (HAS_CHROME_STORAGE) {
-    // 非同步載入 Chrome Extension 本地儲存狀態
+    // 首次非同步還原：直接採用儲存中的權威資料（不再被 defaultState 覆蓋）
     chrome.storage.local.get([STORAGE_KEY, ...LEGACY_STORAGE_KEYS], (items) => {
       const found = items?.[STORAGE_KEY] || LEGACY_STORAGE_KEYS.map((k) => items?.[k]).find(Boolean);
+      storageHydrated = true;
       if (found) {
         const migrated = migrateState(found);
         extCachedState = migrated;
-        state = mergeState(state, migrated);
+        state = migrated;
         if (!items?.[STORAGE_KEY]) {
           chrome.storage.local.set({ [STORAGE_KEY]: state });
         }
-        render();
+      } else {
+        extCachedState = state;
       }
+      render();
     });
 
     if (chrome.storage.onChanged) {
@@ -916,10 +1015,13 @@
         if (areaName !== 'local' || !changes[STORAGE_KEY]) return;
         const newVal = changes[STORAGE_KEY].newValue;
         if (!newVal) return;
-        extCachedState = migrateState(newVal);
-        state = mergeState(state, extCachedState);
-        if (newVal.auto === false) state.auto = false;
-        render();
+        const remote = migrateState(newVal);
+        extCachedState = remote;
+        // 遠端分頁或 Popup 更新（例如緊急停止自動模式、刪除佇列、修改白名單）直接同步為最新權威值
+        if ((remote.updatedAt || 0) >= (state.updatedAt || 0) || remote.auto === false) {
+          state = remote;
+          render();
+        }
       });
     }
 
@@ -927,15 +1029,18 @@
       chrome.runtime.onMessage.addListener((req, _sender, sendResponse) => {
         if (!req || typeof req !== 'object') return;
         if (req.type === 'TRB_TOGGLE_PANEL') {
-          saveState((s) => ({ ...s, minimized: !s.minimized }));
+          saveState((s) => ({ ...s, minimized: !s.minimized }), { replace: true });
           applyMinimizedState();
           render();
           sendResponse({ ok: true, minimized: state.minimized });
         } else if (req.type === 'TRB_SHOW_PANEL') {
-          saveState((s) => ({ ...s, minimized: false }));
+          saveState((s) => ({ ...s, minimized: false }), { replace: true });
           applyMinimizedState();
           render();
           sendResponse({ ok: true, minimized: false });
+        } else if (req.type === 'TRB_STOP_AUTO') {
+          setAuto(false, '已從工具列彈窗緊急停止自動模式');
+          sendResponse({ ok: true, auto: false });
         } else if (req.type === 'TRB_GET_STATUS') {
           sendResponse({
             ok: true,
@@ -951,7 +1056,7 @@
   }
 
   // =========================================================================
-  // 4. 高成功率 DOM 互動與定位引擎（目標成功率 90%+）
+  // 4. 高效能、高成功率 DOM 互動與定位引擎（目標成功率 90%+）
   // =========================================================================
   class RateLimitError extends Error {
     constructor(message) {
@@ -975,6 +1080,10 @@
     return m ? normalizeHandle(m[1]) : null;
   };
 
+  function getMainRoot() {
+    return document.querySelector('main, [role="main"]') || document.body;
+  }
+
   function visible(el) {
     if (!el || !el.isConnected) return false;
     const style = getComputedStyle(el);
@@ -985,134 +1094,197 @@
     return rect.width > 0 && rect.height > 0;
   }
 
-  // 擬真點擊：對 React / Meta Portal 元件更可靠
-  function smartClick(el) {
+  // 預設使用原生 click（避免 Meta Popover 被雙觸發關閉），重試卡住時才補發合成 Pointer/Mouse 事件
+  function smartClick(el, { synthetic = false } = {}) {
     if (!el || !el.isConnected) return false;
     try {
       el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     } catch {}
-    const rect = el.getBoundingClientRect();
-    const cx = rect.left + rect.width / 2;
-    const cy = rect.top + rect.height / 2;
-    const opts = { bubbles: true, cancelable: true, view: window, clientX: cx, clientY: cy, button: 0 };
-    try {
-      el.dispatchEvent(new PointerEvent('pointerdown', { ...opts, pointerId: 1, pointerType: 'mouse' }));
-      el.dispatchEvent(new MouseEvent('mousedown', opts));
-      el.dispatchEvent(new PointerEvent('pointerup', { ...opts, pointerId: 1, pointerType: 'mouse' }));
-      el.dispatchEvent(new MouseEvent('mouseup', opts));
-    } catch {}
+    if (synthetic) {
+      const rect = el.getBoundingClientRect();
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      const opts = { bubbles: true, cancelable: true, view: window, clientX: cx, clientY: cy, button: 0 };
+      try {
+        el.dispatchEvent(new PointerEvent('pointerdown', { ...opts, pointerId: 1, pointerType: 'mouse' }));
+        el.dispatchEvent(new MouseEvent('mousedown', opts));
+        el.dispatchEvent(new PointerEvent('pointerup', { ...opts, pointerId: 1, pointerType: 'mouse' }));
+        el.dispatchEvent(new MouseEvent('mouseup', opts));
+      } catch {}
+    }
     el.click();
     return true;
   }
 
   function getTopDialog() {
     const dialogs = [...document.querySelectorAll('[role="dialog"]')].filter(
-      (d) => !panel.contains(d) && visible(d)
+      (d) => !hostEl.contains(d) && visible(d)
     );
     return dialogs.length ? dialogs[dialogs.length - 1] : null;
   }
 
   function getTopMenu() {
     const menus = [...document.querySelectorAll('[role="menu"]')].filter(
-      (m) => !panel.contains(m) && visible(m)
+      (m) => !hostEl.contains(m) && visible(m)
     );
     return menus.length ? menus[menus.length - 1] : null;
   }
 
-  function getClickableElementsIn(root, selector = '[role="button"],[role="menuitem"],button,[role="link"],[tabindex="0"]') {
+  function getClickableElementsIn(
+    root,
+    selector = '[role="button"],[role="menuitem"],button,[role="link"],[role="radio"],[role="option"],[role="listitem"],[tabindex]'
+  ) {
     const scope = root || document;
-    return [...scope.querySelectorAll(selector)].filter((e) => !panel.contains(e) && visible(e));
+    const seen = new Set();
+    const out = [];
+    for (const el of scope.querySelectorAll(selector)) {
+      if (hostEl.contains(el) || seen.has(el)) continue;
+      const rawText = el.textContent;
+      if (!rawText || rawText.length > 160) continue;
+      if (!visible(el)) continue;
+      seen.add(el);
+      out.push(el);
+    }
+    return out;
   }
 
-  function findByTexts(candidates, { root = null, selector = '[role="button"],[role="menuitem"],button,[role="link"]', allowSubstring = false } = {}) {
+  // 先做廉價字串過濾、最後才呼叫 visible()，避免大量 Layout Thrashing
+  function findByTexts(
+    candidates,
+    {
+      root = null,
+      selector = '[role="button"],[role="menuitem"],button,[role="link"]',
+      allowSubstring = false,
+      preferLast = false,
+      maxTop = Infinity,
+    } = {}
+  ) {
     const scope = root || document;
-    const hits = [...scope.querySelectorAll(selector)].filter(
-      (e) => !panel.contains(e) && visible(e) && matchUiCandidates(e.innerText || e.textContent, candidates, { allowSubstring })
-    );
+    const hits = [];
+    for (const el of scope.querySelectorAll(selector)) {
+      if (hostEl.contains(el)) continue;
+      const txt = el.textContent;
+      if (!txt || txt.length > 180) continue;
+      if (!matchUiCandidates(txt, candidates, { allowSubstring })) continue;
+      if (!visible(el)) continue;
+      if (maxTop < Infinity && el.getBoundingClientRect().top > maxTop) continue;
+      hits.push(el);
+    }
     if (hits.length) {
-      // 若有模糊/包含匹配，挑文字最精簡且最上層的
-      hits.sort((a, b) => (a.innerText || '').length - (b.innerText || '').length);
+      if (preferLast) return hits[hits.length - 1];
+      hits.sort((a, b) => (a.textContent || '').length - (b.textContent || '').length);
       return hits[0];
     }
 
-    const leaf = [...scope.querySelectorAll('span,div')]
-      .filter((e) => !panel.contains(e) && visible(e) && e.children.length === 0 && matchUiCandidates(e.textContent, candidates, { allowSubstring }))
-      .pop();
-    return leaf ? leaf.closest('[role="button"],[role="menuitem"],button,[tabindex]') || leaf : null;
+    // 備援：葉節點文字精確匹配（同樣先檢查無子節點＋字串，再檢查 visible）
+    const leafHits = [];
+    for (const el of scope.querySelectorAll('span,div')) {
+      if (hostEl.contains(el) || el.children.length !== 0) continue;
+      const txt = el.textContent;
+      if (!txt || txt.length > 180) continue;
+      if (!matchUiCandidates(txt, candidates, { allowSubstring })) continue;
+      if (!visible(el)) continue;
+      if (maxTop < Infinity && el.getBoundingClientRect().top > maxTop) continue;
+      leafHits.push(el);
+    }
+    const leaf = leafHits.pop();
+    return leaf ? leaf.closest('[role="button"],[role="menuitem"],button,[role="radio"],[tabindex]') || leaf : null;
   }
 
   function findUnblockButton() {
-    const main = document.querySelector('main') || document;
-    return findByTexts(UI_TEXT.unblock, { root: main, selector: '[role="button"],button' });
+    return findByTexts(UI_TEXT.unblock, {
+      root: getMainRoot(),
+      selector: '[role="button"],button',
+      maxTop: 560,
+    });
   }
 
+  function findEditProfileButton() {
+    return findByTexts(UI_TEXT.editProfile, {
+      root: getMainRoot(),
+      selector: '[role="button"],button,[role="link"]',
+      maxTop: 560,
+    });
+  }
+
+  function followersRow() {
+    const main = getMainRoot();
+    for (const el of main.querySelectorAll('span,div')) {
+      if (hostEl.contains(el)) continue;
+      const txt = el.textContent;
+      if (!txt || txt.length > 50 || !UI_TEXT.followersPattern.test(txt)) continue;
+      if ([...el.children].some((c) => UI_TEXT.followersPattern.test(c.textContent))) continue;
+      if (visible(el)) return el;
+    }
+    return null;
+  }
+
+  function findProfileFollowButton() {
+    const main = getMainRoot();
+    for (const b of main.querySelectorAll('[role="button"],button')) {
+      if (hostEl.contains(b)) continue;
+      const txt = b.textContent;
+      if (!txt || txt.length > 30) continue;
+      if (!UI_TEXT.followActionPattern.test(normalizeUiText(txt))) continue;
+      if (!visible(b)) continue;
+      if (b.getBoundingClientRect().top <= 560) return b;
+    }
+    return null;
+  }
+
+  // 嚴格判斷是否已封鎖：絕不掃描貼文或自介文字，防止誤判
   function isAlreadyBlockedPage() {
     if (findUnblockButton()) return true;
-    const main = document.querySelector('main');
-    if (!main) return false;
-    const text = normalizeUiText(main.textContent).toLowerCase();
+    // 若畫面上還有追蹤鈕或粉絲列，代表這是正常未封鎖主頁
+    if (findProfileFollowButton() || followersRow()) return false;
+    const main = getMainRoot();
+    const text = normalizeUiText(main?.textContent || '').toLowerCase();
     return UI_TEXT.blockedNotice.some((kw) => text.includes(kw.toLowerCase()));
   }
 
   function findRateLimitMessage() {
-    const boxes = [...document.querySelectorAll('[role="dialog"],[role="alert"]')].filter(
-      (e) => !panel.contains(e) && visible(e)
-    );
-    for (const box of boxes) {
+    for (const box of document.querySelectorAll('[role="dialog"],[role="alert"]')) {
+      if (hostEl.contains(box)) continue;
       const txt = normalizeUiText(box.textContent);
-      if (UI_TEXT.rateLimit.some((kw) => txt.toLowerCase().includes(kw.toLowerCase()))) {
-        return txt.slice(0, 120);
-      }
+      if (!txt) continue;
+      if (!UI_TEXT.rateLimit.some((kw) => txt.toLowerCase().includes(kw.toLowerCase()))) continue;
+      if (visible(box)) return txt.slice(0, 120);
     }
     return null;
   }
 
   function isNotFoundPage() {
-    const main = document.querySelector('main') || document.body;
+    const main = getMainRoot();
     const txt = (main?.textContent || '').toLowerCase();
     return UI_TEXT.notFound.some((kw) => txt.includes(kw.toLowerCase()));
   }
 
-  function followersRow() {
-    const main = document.querySelector('main') || document;
-    return [...main.querySelectorAll('span,div')].find(
-      (e) =>
-        !panel.contains(e) &&
-        visible(e) &&
-        UI_TEXT.followersPattern.test(e.textContent) &&
-        ![...e.children].some((c) => UI_TEXT.followersPattern.test(c.textContent))
-    );
+  function detectLoggedInHandle() {
+    for (const a of document.querySelectorAll('nav a[href^="/@"], header a[href^="/@"]')) {
+      if (hostEl.contains(a)) continue;
+      const m = (a.getAttribute('href') || '').match(/^\/@([A-Za-z0-9._]+)\/?$/);
+      if (m && visible(a)) return normalizeHandle(m[1]);
+    }
+    return null;
   }
 
-  function findProfileFollowButton() {
-    const main = document.querySelector('main') || document;
-    return [...main.querySelectorAll('[role="button"],button')].find((b) => {
-      if (panel.contains(b) || !visible(b)) return false;
-      const r = b.getBoundingClientRect();
-      if (r.top > 520) return false;
-      return UI_TEXT.followActionPattern.test(normalizeUiText(b.innerText || b.textContent));
-    });
+  function isOwnProfilePage(handle) {
+    const h = normalizeHandle(handle || currentHandle() || '');
+    if (!h) return false;
+    const selfHandle = detectLoggedInHandle();
+    if (selfHandle && h === selfHandle) return true;
+    return Boolean(findEditProfileButton());
   }
 
   function detectPageState() {
     const h = currentHandle();
     if (!h) return 'non_profile';
     if (findRateLimitMessage()) return 'rate_limited';
+    if (isOwnProfilePage(h)) return 'own_profile';
     if (isAlreadyBlockedPage()) return 'already_blocked';
     if (followersRow() || findProfileFollowButton()) return 'ready';
     if (isNotFoundPage()) return 'not_found';
     return 'loading';
-  }
-
-  function detectLoggedInHandle() {
-    const navLinks = [...document.querySelectorAll('nav a[href^="/@"], header a[href^="/@"]')].filter(
-      (a) => !panel.contains(a) && visible(a)
-    );
-    for (const a of navLinks) {
-      const m = (a.getAttribute('href') || '').match(/^\/@([A-Za-z0-9._]+)\/?$/);
-      if (m) return normalizeHandle(m[1]);
-    }
-    return null;
   }
 
   async function waitFor(fn, timeout = 5500, interval = 180) {
@@ -1131,7 +1303,7 @@
     for (let i = 0; i < 3; i += 1) {
       if (!getTopDialog() && !getTopMenu()) break;
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-      await sleep(300);
+      await sleep(280);
     }
   }
 
@@ -1140,10 +1312,8 @@
   // =========================================================================
   let pendingStepResolve = null;
   let highlightedEl = null;
-  let currentStage = 0; // 0=閒置, 1=開選單, 2=檢舉, 3=封鎖, 4=驗證完成
 
   function setStage(stage) {
-    currentStage = stage;
     const steps = panel.querySelectorAll('.trb-stepper-step');
     steps.forEach((node, idx) => {
       const s = idx + 1;
@@ -1189,77 +1359,75 @@
     });
   }
 
-  async function clickStep(label, el) {
+  async function clickStep(label, el, { synthetic = false } = {}) {
     if (!el) throw new Error(`找不到「${label}」`);
     if (state.stepMode && !state.auto) {
       const ok = await askStepConfirmation(label, el);
       if (!ok) throw new UserCancelledError('你取消了操作');
     }
-    smartClick(el);
+    smartClick(el, { synthetic });
     await jitterSleep(650, 1250);
   }
 
   // =========================================================================
-  // 6. 4 層容錯開選單 + 狀態機檢舉精靈 + 封鎖驗證
+  // 6. 信心分數 4 層選單定位 + 狀態機檢舉精靈 + 封鎖驗證
   // =========================================================================
   function collectProfileMenuCandidates() {
-    const seen = new Set();
-    const list = [];
-    const add = (el, strategy) => {
-      if (!el || seen.has(el) || panel.contains(el) || !visible(el)) return;
-      seen.add(el);
-      list.push({ el, strategy });
-    };
-
-    const main = document.querySelector('main') || document;
+    const main = getMainRoot();
     const row = followersRow();
+    const rr = row ? row.getBoundingClientRect() : null;
+    const mid = rr ? (rr.top + rr.bottom) / 2 : null;
+    const followBtn = findProfileFollowButton();
+    const maxY = followBtn ? followBtn.getBoundingClientRect().bottom + 50 : 480;
 
-    // 策略 A：與「N 位粉絲」同行右側的 SVG 按鈕（從最右往左排）
-    if (row) {
-      const rr = row.getBoundingClientRect();
-      const mid = (rr.top + rr.bottom) / 2;
-      const rowBtns = [...main.querySelectorAll('[role="button"],button')]
-        .filter((b) => {
-          if (panel.contains(b) || !visible(b) || !b.querySelector('svg')) return false;
-          const r = b.getBoundingClientRect();
-          return r.top <= mid + 18 && r.bottom >= mid - 18 && r.left > rr.right;
-        })
-        .sort((a, b) => b.getBoundingClientRect().right - a.getBoundingClientRect().right);
-      for (const b of rowBtns) add(b, '策略A(粉絲同行)');
+    // 找出粉絲行右側最遠的按鈕位置
+    let maxRightInRow = -Infinity;
+    const headerButtons = [];
+    for (const b of main.querySelectorAll('[role="button"],button')) {
+      if (hostEl.contains(b)) continue;
+      if (!visible(b)) continue;
+      const r = b.getBoundingClientRect();
+      if (r.top < 20 || r.top > Math.max(maxY, 480)) continue;
+      headerButtons.push({ b, r });
+      if (rr && r.top <= mid + 18 && r.bottom >= mid - 18 && r.left > rr.right && b.querySelector('svg')) {
+        if (r.right > maxRightInRow) maxRightInRow = r.right;
+      }
     }
 
-    // 策略 B：主頁上方 aria-label 含「更多 / More」的按鈕（排除貼文下方）
-    const moreBtns = [...main.querySelectorAll('[role="button"],button')]
-      .filter((b) => {
-        if (panel.contains(b) || !visible(b)) return false;
-        const r = b.getBoundingClientRect();
-        if (r.top > 480) return false;
-        const label = (
-          b.getAttribute('aria-label') ||
-          b.querySelector('svg[aria-label]')?.getAttribute('aria-label') ||
-          b.querySelector('title')?.textContent ||
-          ''
-        ).trim();
-        return UI_TEXT.moreAriaPattern.test(label);
-      })
-      .sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top);
-    for (const b of moreBtns) add(b, '策略B(更多標籤)');
+    const scored = [];
+    for (const { b, r } of headerButtons) {
+      const isAnchor = b.tagName === 'A' || Boolean(b.closest('a[href]'));
+      const ariaLabel = (
+        b.getAttribute('aria-label') ||
+        b.querySelector('svg[aria-label]')?.getAttribute('aria-label') ||
+        b.querySelector('title')?.textContent ||
+        ''
+      ).trim();
+      const svg = b.querySelector('svg');
+      const inFollowersRow = Boolean(rr && svg && r.top <= mid + 18 && r.bottom >= mid - 18 && r.left > rr.right);
+      const isRightmostInRow = inFollowersRow && Math.abs(r.right - maxRightInRow) <= 4;
+      const hasMoreAria = Boolean(ariaLabel && UI_TEXT.moreAriaPattern.test(ariaLabel));
+      const hasThreeDotSvg = Boolean(svg && svg.querySelectorAll('circle').length === 3);
 
-    // 策略 C：主頁頂部區域含 3 個 <circle> SVG 的按鈕（⋯ 幾何特徵）
-    const followBtn = findProfileFollowButton();
-    const maxY = followBtn ? followBtn.getBoundingClientRect().bottom + 40 : 420;
-    const threeDotBtns = [...main.querySelectorAll('[role="button"],button')]
-      .filter((b) => {
-        if (panel.contains(b) || !visible(b)) return false;
-        const r = b.getBoundingClientRect();
-        if (r.top < 40 || r.top > maxY) return false;
-        const svg = b.querySelector('svg');
-        return svg && svg.querySelectorAll('circle').length === 3;
-      })
-      .sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top);
-    for (const b of threeDotBtns) add(b, '策略C(三點圖示)');
+      const score = scoreMenuCandidate({
+        inFollowersRow,
+        isRightmostInRow,
+        hasMoreAria,
+        hasThreeDotSvg,
+        isAnchor,
+        ariaLabel,
+      });
+      if (score <= 0) continue;
 
-    return list;
+      const tags = [];
+      if (inFollowersRow) tags.push(isRightmostInRow ? '同行最右' : '同行');
+      if (hasMoreAria) tags.push('更多標籤');
+      if (hasThreeDotSvg) tags.push('三圓點SVG');
+
+      scored.push({ el: b, score, strategy: `${tags.join('+')}(${score})` });
+    }
+
+    return scored.sort((a, b) => b.score - a.score);
   }
 
   async function openProfileMenu() {
@@ -1269,34 +1437,32 @@
       await sleep(300);
     }
 
-    // 先等待主頁主要元素就緒
     await waitFor(() => followersRow() || findProfileFollowButton() || isAlreadyBlockedPage(), 5000);
     if (isAlreadyBlockedPage()) return { alreadyBlocked: true };
 
     const candidates = collectProfileMenuCandidates();
     if (!candidates.length) {
-      throw new Error('找不到頭像旁的 ⋯ 按鈕（4 層策略皆未命中）');
+      throw new Error('找不到頭像旁的 ⋯ 按鈕（請確認在個人主頁頂部）');
     }
 
-    // 策略 D：依序點擊候選並驗證是否開出含「檢舉 / 封鎖」的選單
     let lastMenuSummary = '';
-    for (const { el, strategy } of candidates.slice(0, 4)) {
+    for (const { el, strategy } of candidates.slice(0, 3)) {
       smartClick(el);
       const foundItem = await waitFor(() => {
-        const menuScope = getTopMenu() || getTopDialog() || document;
+        const menuScope = getTopMenu() || getTopDialog();
+        const scope = menuScope || document;
+        const preferLast = !menuScope;
         return (
-          findByTexts(UI_TEXT.report, { root: menuScope, selector: '[role="menuitem"],[role="button"],button' }) ||
-          findByTexts(UI_TEXT.block, { root: menuScope, selector: '[role="menuitem"],[role="button"],button' })
+          findByTexts(UI_TEXT.report, { root: scope, selector: '[role="menuitem"],[role="button"],button', preferLast }) ||
+          findByTexts(UI_TEXT.block, { root: scope, selector: '[role="menuitem"],[role="button"],button', preferLast })
         );
       }, 2400);
 
-      if (foundItem) {
-        return { alreadyBlocked: false, strategy };
-      }
+      if (foundItem) return { alreadyBlocked: false, strategy };
 
       lastMenuSummary = [...document.querySelectorAll('[role="menuitem"]')]
-        .filter((e) => !panel.contains(e) && visible(e))
-        .map((e) => e.innerText.trim())
+        .filter((e) => !hostEl.contains(e) && visible(e))
+        .map((e) => e.textContent.trim())
         .filter(Boolean)
         .slice(0, 5)
         .join('、');
@@ -1309,15 +1475,36 @@
   }
 
   function snapshotDialog(dialog) {
-    const buttons = getClickableElementsIn(dialog).map((el) => ({
-      el,
-      text: normalizeUiText(el.innerText || el.textContent),
-    })).filter((x) => x.text);
+    const entries = [];
+    const seenTexts = new Set();
+
+    for (const el of getClickableElementsIn(dialog)) {
+      const text = normalizeUiText(el.textContent);
+      if (!text || seenTexts.has(text)) continue;
+      seenTexts.add(text);
+      entries.push({ el, text });
+    }
+
+    // 補充葉節點文字（防 Meta 使用純 div 搭配 onClick 而無 role/tabindex）
+    for (const leaf of dialog.querySelectorAll('span,div')) {
+      if (hostEl.contains(leaf) || leaf.children.length !== 0) continue;
+      const text = normalizeUiText(leaf.textContent);
+      if (!text || text.length > 90 || seenTexts.has(text)) continue;
+      if (!visible(leaf)) continue;
+      const target = leaf.closest('[role="button"],[role="menuitem"],[role="radio"],[role="option"],button,[tabindex]') || leaf;
+      seenTexts.add(text);
+      entries.push({ el: target, text });
+    }
+
+    const hasSelectedOption = Boolean(
+      dialog.querySelector('[aria-checked="true"], [aria-selected="true"], input[type="radio"]:checked')
+    );
 
     return {
-      dialogText: normalizeUiText(dialog.innerText || dialog.textContent),
-      buttonEntries: buttons,
-      buttons: buttons.map((b) => b.text),
+      dialogText: normalizeUiText(dialog.textContent),
+      buttonEntries: entries,
+      buttons: entries.map((b) => b.text),
+      hasSelectedOption,
     };
   }
 
@@ -1327,23 +1514,23 @@
     const openRes = await openProfileMenu();
     if (openRes.alreadyBlocked) return { alreadyBlocked: true, blockedViaShortcut: false };
 
-    const menuScope = getTopMenu() || getTopDialog() || document;
+    const menuScope = getTopMenu() || getTopDialog();
     const reportMenuItem = findByTexts(UI_TEXT.report, {
-      root: menuScope,
+      root: menuScope || document,
       selector: '[role="menuitem"],[role="button"],button',
+      preferLast: !menuScope,
     });
     await clickStep('檢舉', reportMenuItem);
 
-    // 等待檢舉 Dialog 出現
     const firstDialog = await waitFor(getTopDialog, 5000);
     if (!firstDialog) {
       throw new Error('已點擊「檢舉」，但檢舉視窗沒有出現');
     }
 
-    // 狀態機迴圈：最多處理 10 步，涵蓋各語系與 Meta A/B test 頁面變體
     let lastFingerprint = '';
     let stagnantTicks = 0;
     let lastClickedBtn = null;
+    let triedBlockShortcut = false;
 
     for (let turn = 0; turn < 28; turn += 1) {
       const rateMsg = findRateLimitMessage();
@@ -1357,11 +1544,11 @@
       }
 
       const snap = snapshotDialog(dlg);
-      const fingerprint = `${snap.dialogText.slice(0, 140)}|${snap.buttons.join(',')}`;
+      const fingerprint = `${snap.dialogText.slice(0, 140)}|${snap.buttons.join(',')}|${snap.hasSelectedOption}`;
       const decision = decideReportWizardAction(
-        { dialogText: snap.dialogText, buttons: snap.buttons },
+        { dialogText: snap.dialogText, buttons: snap.buttons, hasSelectedOption: snap.hasSelectedOption },
         reason,
-        { wantBlockShortcut: allowBlockShortcut }
+        { wantBlockShortcut: allowBlockShortcut, triedBlockShortcut }
       );
 
       if (decision.action === 'rate_limit') {
@@ -1369,11 +1556,11 @@
       }
 
       if (decision.action === 'click_block_shortcut') {
+        triedBlockShortcut = true;
         const hit = snap.buttonEntries.find((b) => b.text === decision.targetText);
         if (hit) {
           setStage(3);
           await clickStep(decision.label, hit.el);
-          // 可能還有確認封鎖視窗
           const confirmBtn = await waitFor(() => {
             const d2 = getTopDialog();
             return d2 ? findByTexts(UI_TEXT.block, { root: d2, selector: '[role="button"],button' }) : null;
@@ -1383,6 +1570,7 @@
           const verified = await waitFor(isAlreadyBlockedPage, 4500);
           if (verified) return { alreadyBlocked: false, blockedViaShortcut: true };
         }
+        continue;
       }
 
       if (decision.action === 'success') {
@@ -1390,7 +1578,7 @@
           const doneHit = snap.buttonEntries.find((b) => b.text === decision.targetText);
           if (doneHit) smartClick(doneHit.el);
         }
-        await sleep(500);
+        await sleep(450);
         await dismissOverlays();
         return { alreadyBlocked: false, blockedViaShortcut: false };
       }
@@ -1398,15 +1586,15 @@
       if (decision.action === 'click') {
         const hit = snap.buttonEntries.find((b) => b.text === decision.targetText);
         if (hit) {
-          // 如果停在同一頁超過 2 輪，嘗試重按上一次按鈕
           if (fingerprint === lastFingerprint) {
             stagnantTicks += 1;
-            if (stagnantTicks === 3 && lastClickedBtn && lastClickedBtn.isConnected) {
-              smartClick(lastClickedBtn);
+            if (stagnantTicks === 2 && lastClickedBtn && lastClickedBtn.isConnected) {
+              // 第一次原生 click 沒反應時，改用完整合成 Pointer/Mouse 事件補點
+              smartClick(lastClickedBtn, { synthetic: true });
               await jitterSleep(700, 1200);
               continue;
             }
-            if (stagnantTicks >= 6) {
+            if (stagnantTicks >= 5) {
               throw new Error(`檢舉視窗停留在「${decision.label}」無回應`);
             }
           } else {
@@ -1433,10 +1621,11 @@
     const openRes = await openProfileMenu();
     if (openRes.alreadyBlocked) return { status: 'blocked', text: '已經封鎖過' };
 
-    const menuScope = getTopMenu() || getTopDialog() || document;
+    const menuScope = getTopMenu() || getTopDialog();
     const blockMenuItem = findByTexts(UI_TEXT.block, {
-      root: menuScope,
+      root: menuScope || document,
       selector: '[role="menuitem"],[role="button"],button',
+      preferLast: !menuScope,
     });
     await clickStep('封鎖（選單）', blockMenuItem);
 
@@ -1447,15 +1636,13 @@
     await clickStep('封鎖（確認視窗）', confirmBtn);
 
     setStage(4);
-    // 驗證封鎖成功：出現「解除封鎖 / Unblock」或「已封鎖」提示，或對話框關閉後主頁狀態切換
     const verified = await waitFor(() => isAlreadyBlockedPage(), 5500);
     if (!verified) {
-      // 補救：有時需再點一次確認鈕（若對話框仍開著）
       const lingeringDlg = getTopDialog();
       if (lingeringDlg) {
         const retryConfirm = findByTexts(UI_TEXT.block, { root: lingeringDlg, selector: '[role="button"],button' });
         if (retryConfirm) {
-          smartClick(retryConfirm);
+          smartClick(retryConfirm, { synthetic: true });
           const verified2 = await waitFor(() => isAlreadyBlockedPage(), 4500);
           if (verified2) return { status: 'done', text: '已封鎖' };
         }
@@ -1469,7 +1656,7 @@
   function grabFromPost() {
     const author = normalizeHandle((location.pathname.match(/^\/@([A-Za-z0-9._]+)\/post\//) || [])[1] || '');
     const text = [...document.querySelectorAll('a[href]')]
-      .filter((a) => !panel.contains(a) && /threads\.(com|net)\/@/i.test(a.innerText))
+      .filter((a) => !hostEl.contains(a) && /threads\.(com|net)\/@/i.test(a.textContent || ''))
       .map((a) => {
         try { return decodeURIComponent(a.href); } catch { return a.href; }
       })
@@ -1534,63 +1721,78 @@
   }
 
   // =========================================================================
-  // 7. 全新設計浮動工作台 UI（雙形態膠囊 / 4 分頁工作台 / 步驟追蹤器）
+  // 7. Shadow DOM 徹底隔離浮動工作台 UI（雙形態膠囊 / 4 分頁 / 零樣式汙染）
   // =========================================================================
-  const styleEl = document.createElement('style');
-  styleEl.id = 'trb-pro-styles';
-  styleEl.textContent = `
-    @keyframes trbPulseBorder {
-      0%, 100% { box-shadow: 0 0 0 4px rgba(255, 77, 79, 0.35); }
-      50% { box-shadow: 0 0 0 9px rgba(255, 77, 79, 0.12); }
+  // 僅高亮動畫掛在主文件 head（供高亮 Threads 目標按鈕用）
+  if (!document.getElementById('trb-pro-page-styles')) {
+    const pageStyle = document.createElement('style');
+    pageStyle.id = 'trb-pro-page-styles';
+    pageStyle.textContent = `
+      @keyframes trbPulseBorder {
+        0%, 100% { box-shadow: 0 0 0 4px rgba(255, 77, 79, 0.35); }
+        50% { box-shadow: 0 0 0 9px rgba(255, 77, 79, 0.12); }
+      }
+      .trb-highlight {
+        outline: 3px solid #ff4d4f !important;
+        outline-offset: 2px !important;
+        animation: trbPulseBorder 1.1s infinite ease-in-out !important;
+      }
+    `;
+    document.head.appendChild(pageStyle);
+  }
+
+  const hostEl = document.createElement('div');
+  hostEl.id = 'trb-pro-host';
+  hostEl.style.cssText = 'position:fixed;right:18px;bottom:18px;z-index:2147483647;all:initial;';
+  hostEl.style.position = 'fixed';
+  hostEl.style.right = '18px';
+  hostEl.style.bottom = '18px';
+  hostEl.style.zIndex = '2147483647';
+  const shadow = hostEl.attachShadow({ mode: 'open' });
+
+  const shadowStyle = document.createElement('style');
+  shadowStyle.textContent = `
+    :host {
+      all: initial;
+      position: fixed;
+      z-index: 2147483647;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans TC", system-ui, sans-serif;
     }
     @keyframes trbAutoPulse {
       0%, 100% { opacity: 1; }
-      50% { opacity: 0.4; }
+      50% { opacity: 0.35; }
     }
-    .trb-highlight {
-      outline: 3px solid #ff4d4f !important;
-      outline-offset: 2px !important;
-      animation: trbPulseBorder 1.1s infinite ease-in-out !important;
-    }
-    #trb-pro-root {
-      position: fixed;
-      right: 18px;
-      bottom: 18px;
-      z-index: 999999;
-      width: 344px;
+    .trb-root {
+      width: 346px;
       color: #f1f3f5;
       font: 12.5px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans TC", system-ui, sans-serif;
       box-sizing: border-box;
     }
-    #trb-pro-root * { box-sizing: border-box; }
-    #trb-pro-root button, #trb-pro-root select, #trb-pro-root input, #trb-pro-root textarea { font: inherit; }
+    .trb-root * { box-sizing: border-box; }
+    .trb-root button, .trb-root select, .trb-root input, .trb-root textarea { font: inherit; }
 
-    /* 收合膠囊形態 */
-    #trb-pro-root.is-minimized { width: auto; }
-    #trb-pro-root .trb-pill {
+    .trb-root.is-minimized { width: auto; }
+    .trb-pill {
       display: none;
       align-items: center;
       gap: 8px;
-      background: rgba(20, 22, 26, 0.92);
+      background: rgba(20, 22, 26, 0.94);
       backdrop-filter: blur(14px);
       -webkit-backdrop-filter: blur(14px);
       border: 1px solid rgba(255, 255, 255, 0.14);
       border-radius: 999px;
-      padding: 7px 12px 7px 9px;
+      padding: 7px 13px 7px 9px;
       box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
       cursor: pointer;
       user-select: none;
     }
-    #trb-pro-root.is-minimized .trb-pill { display: flex; }
-    #trb-pro-root.is-minimized .trb-shell { display: none; }
-    #trb-pro-root .trb-dot {
-      width: 8px; height: 8px; border-radius: 50%; background: #51cf66; flex-shrink: 0;
-    }
-    #trb-pro-root .trb-dot.is-auto { background: #ff922b; animation: trbAutoPulse 1s infinite; }
+    .trb-root.is-minimized .trb-pill { display: flex; }
+    .trb-root.is-minimized .trb-shell { display: none; }
+    .trb-dot { width: 8px; height: 8px; border-radius: 50%; background: #51cf66; flex-shrink: 0; }
+    .trb-dot.is-auto { background: #ff922b; animation: trbAutoPulse 1s infinite; }
 
-    /* 完整工作台外殼 */
-    #trb-pro-root .trb-shell {
-      background: rgba(20, 22, 26, 0.94);
+    .trb-shell {
+      background: rgba(20, 22, 26, 0.95);
       backdrop-filter: blur(16px);
       -webkit-backdrop-filter: blur(16px);
       border: 1px solid rgba(255, 255, 255, 0.12);
@@ -1598,13 +1800,12 @@
       box-shadow: 0 14px 40px rgba(0, 0, 0, 0.55);
       overflow: hidden;
     }
-    #trb-pro-root .trb-shell.is-auto-running {
-      border-color: rgba(255, 146, 43, 0.65);
+    .trb-shell.is-auto-running {
+      border-color: rgba(255, 146, 43, 0.7);
       box-shadow: 0 14px 40px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 146, 43, 0.35);
     }
 
-    /* 標題列 */
-    #trb-pro-root .trb-header {
+    .trb-header {
       display: flex;
       justify-content: space-between;
       align-items: center;
@@ -1614,17 +1815,16 @@
       cursor: grab;
       user-select: none;
     }
-    #trb-pro-root .trb-header:active { cursor: grabbing; }
-    #trb-pro-root .trb-brand { display: flex; align-items: center; gap: 7px; font-weight: 700; font-size: 13px; }
-    #trb-pro-root .trb-ver { font-size: 10.5px; color: #868e96; font-weight: 500; }
-    #trb-pro-root .trb-icon-btn {
+    .trb-header:active { cursor: grabbing; }
+    .trb-brand { display: flex; align-items: center; gap: 7px; font-weight: 700; font-size: 13px; }
+    .trb-ver { font-size: 10.5px; color: #868e96; font-weight: 500; }
+    .trb-icon-btn {
       background: transparent; border: none; color: #adb5bd; width: 26px; height: 26px;
       border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
     }
-    #trb-pro-root .trb-icon-btn:hover { background: rgba(255, 255, 255, 0.09); color: #fff; }
+    .trb-icon-btn:hover { background: rgba(255, 255, 255, 0.09); color: #fff; }
 
-    /* 分頁導覽列 */
-    #trb-pro-root .trb-tabs {
+    .trb-tabs {
       display: grid;
       grid-template-columns: repeat(4, 1fr);
       background: rgba(0, 0, 0, 0.22);
@@ -1632,174 +1832,111 @@
       padding: 4px;
       gap: 4px;
     }
-    #trb-pro-root .trb-tab {
-      background: transparent;
-      border: none;
-      color: #868e96;
-      padding: 5px 4px;
-      border-radius: 7px;
-      font-size: 12px;
-      font-weight: 600;
-      cursor: pointer;
-      transition: all 0.15s ease;
+    .trb-tab {
+      background: transparent; border: none; color: #868e96; padding: 5px 4px; border-radius: 7px;
+      font-size: 12px; font-weight: 600; cursor: pointer; transition: all 0.15s ease;
     }
-    #trb-pro-root .trb-tab:hover { color: #e9ecef; background: rgba(255, 255, 255, 0.05); }
-    #trb-pro-root .trb-tab.is-active { background: #2c2f36; color: #fff; box-shadow: 0 1px 4px rgba(0,0,0,0.3); }
+    .trb-tab:hover { color: #e9ecef; background: rgba(255, 255, 255, 0.05); }
+    .trb-tab.is-active { background: #2c2f36; color: #fff; box-shadow: 0 1px 4px rgba(0,0,0,0.3); }
 
-    /* 主內容區 */
-    #trb-pro-root .trb-content { padding: 11px 12px; max-height: 70vh; overflow-y: auto; }
-    #trb-pro-root .trb-pane { display: none; }
-    #trb-pro-root .trb-pane.is-active { display: block; }
+    .trb-content { padding: 11px 12px; max-height: 70vh; overflow-y: auto; }
+    .trb-pane { display: none; }
+    .trb-pane.is-active { display: block; }
 
-    /* 進度指標卡 */
-    #trb-pro-root .trb-metrics {
-      display: flex;
-      justify-content: space-between;
-      align-items: baseline;
-      font-size: 11.5px;
-      color: #ced4da;
-      margin-bottom: 5px;
+    .trb-metrics {
+      display: flex; justify-content: space-between; align-items: baseline;
+      font-size: 11.5px; color: #ced4da; margin-bottom: 5px;
     }
-    #trb-pro-root .trb-sr-pill {
-      font-size: 11px;
-      padding: 1px 7px;
-      border-radius: 999px;
-      background: rgba(81, 207, 102, 0.15);
-      color: #8ce99a;
-      font-weight: 600;
+    .trb-sr-pill {
+      font-size: 11px; padding: 1px 7px; border-radius: 999px;
+      background: rgba(81, 207, 102, 0.15); color: #8ce99a; font-weight: 600;
     }
-    #trb-pro-root .trb-sr-pill.is-warn { background: rgba(255, 212, 59, 0.16); color: #ffd43b; }
-    #trb-pro-root .trb-progress-track {
+    .trb-sr-pill.is-warn { background: rgba(255, 212, 59, 0.16); color: #ffd43b; }
+    .trb-progress-track {
       width: 100%; height: 6px; border-radius: 999px; background: #2c2f36; overflow: hidden; margin-bottom: 9px;
     }
-    #trb-pro-root .trb-progress-fill {
+    .trb-progress-fill {
       height: 100%; width: 0%; background: linear-gradient(90deg, #339af0, #51cf66); transition: width 0.25s ease;
     }
 
-    /* 帳號卡片 */
-    #trb-pro-root .trb-card {
-      background: #23262d;
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      border-radius: 10px;
-      padding: 9px 10px;
-      margin-bottom: 9px;
+    .trb-card {
+      background: #23262d; border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 10px; padding: 9px 10px; margin-bottom: 9px;
     }
-    #trb-pro-root .trb-card-top {
-      display: flex; justify-content: space-between; align-items: center; gap: 6px;
-    }
-    #trb-pro-root .trb-handle { font-size: 13.5px; font-weight: 700; color: #fff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    #trb-pro-root .trb-badge {
+    .trb-card-top { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+    .trb-handle { font-size: 13.5px; font-weight: 700; color: #fff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .trb-badge {
       display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 999px;
       font-size: 10.5px; font-weight: 600; flex-shrink: 0;
     }
-    #trb-pro-root .trb-b-ready { background: rgba(81, 207, 102, 0.16); color: #8ce99a; }
-    #trb-pro-root .trb-b-load { background: rgba(255, 212, 59, 0.16); color: #ffd43b; }
-    #trb-pro-root .trb-b-fail { background: rgba(255, 107, 107, 0.2); color: #ffa8a8; }
-    #trb-pro-root .trb-b-wl { background: rgba(51, 154, 240, 0.2); color: #74c0fc; }
-    #trb-pro-root .trb-b-muted { background: rgba(255, 255, 255, 0.1); color: #ced4da; }
+    .trb-b-ready { background: rgba(81, 207, 102, 0.16); color: #8ce99a; }
+    .trb-b-load { background: rgba(255, 212, 59, 0.16); color: #ffd43b; }
+    .trb-b-fail { background: rgba(255, 107, 107, 0.2); color: #ffa8a8; }
+    .trb-b-wl { background: rgba(51, 154, 240, 0.2); color: #74c0fc; }
+    .trb-b-muted { background: rgba(255, 255, 255, 0.1); color: #ced4da; }
 
-    /* 即時步驟追蹤器 */
-    #trb-pro-root .trb-stepper {
-      display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin-bottom: 9px;
-    }
-    #trb-pro-root .trb-stepper-step {
+    .trb-stepper { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin-bottom: 9px; }
+    .trb-stepper-step {
       text-align: center; font-size: 10.5px; padding: 3px 2px; border-radius: 6px;
       background: #1b1d22; color: #6c757d; border: 1px solid transparent; transition: all 0.15s;
     }
-    #trb-pro-root .trb-stepper-step.is-active {
+    .trb-stepper-step.is-active {
       background: rgba(51, 154, 240, 0.18); color: #74c0fc; border-color: rgba(51, 154, 240, 0.45); font-weight: 700;
     }
-    #trb-pro-root .trb-stepper-step.is-done {
-      background: rgba(81, 207, 102, 0.14); color: #8ce99a;
+    .trb-stepper-step.is-done { background: rgba(81, 207, 102, 0.14); color: #8ce99a; }
+
+    #trb-step-bar {
+      display: none; background: rgba(250, 176, 5, 0.14); border: 1px solid rgba(250, 176, 5, 0.55);
+      border-radius: 9px; padding: 8px 9px; margin-bottom: 9px; color: #fff3bf;
     }
 
-    /* 逐步確認條 */
-    #trb-pro-root #trb-step-bar {
-      display: none;
-      background: rgba(250, 176, 5, 0.14);
-      border: 1px solid rgba(250, 176, 5, 0.55);
-      border-radius: 9px;
-      padding: 8px 9px;
-      margin-bottom: 9px;
-      color: #fff3bf;
+    button.trb-btn {
+      background: #2c2f36; color: #f1f3f5; border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 8px; padding: 6px 9px; font-weight: 600; cursor: pointer; transition: all 0.15s ease;
     }
+    button.trb-btn:hover:not(:disabled) { background: #383c45; border-color: rgba(255, 255, 255, 0.22); }
+    button.trb-btn:disabled { opacity: 0.42; cursor: not-allowed; }
+    button.trb-btn-danger { background: linear-gradient(135deg, #e03131, #c92a2a); border-color: #ff6b6b; color: #fff; }
+    button.trb-btn-danger:hover:not(:disabled) { filter: brightness(1.08); }
+    button.trb-btn-ok { background: #2b8a3e; border-color: #40c057; color: #fff; }
+    button.trb-btn-warn { background: #d9480f; border-color: #ff922b; color: #fff; }
+    button.trb-btn-sm { padding: 3px 7px; font-size: 11px; border-radius: 6px; }
 
-    /* 表單與按鈕 */
-    #trb-pro-root button.trb-btn {
-      background: #2c2f36;
-      color: #f1f3f5;
-      border: 1px solid rgba(255, 255, 255, 0.12);
-      border-radius: 8px;
-      padding: 6px 9px;
-      font-weight: 600;
-      cursor: pointer;
-      transition: all 0.15s ease;
+    select, textarea, input[type="number"], input[type="text"] {
+      background: #14161a; color: #f1f3f5; border: 1px solid rgba(255, 255, 255, 0.13);
+      border-radius: 8px; padding: 6px 8px; width: 100%; outline: none;
     }
-    #trb-pro-root button.trb-btn:hover:not(:disabled) { background: #383c45; border-color: rgba(255, 255, 255, 0.22); }
-    #trb-pro-root button.trb-btn:disabled { opacity: 0.42; cursor: not-allowed; }
-    #trb-pro-root button.trb-btn-danger {
-      background: linear-gradient(135deg, #e03131, #c92a2a);
-      border-color: #ff6b6b;
-      color: #fff;
-    }
-    #trb-pro-root button.trb-btn-danger:hover:not(:disabled) { filter: brightness(1.08); }
-    #trb-pro-root button.trb-btn-ok { background: #2b8a3e; border-color: #40c057; color: #fff; }
-    #trb-pro-root button.trb-btn-warn { background: #d9480f; border-color: #ff922b; color: #fff; }
-    #trb-pro-root button.trb-btn-sm { padding: 3px 7px; font-size: 11px; border-radius: 6px; }
+    select:focus, textarea:focus, input:focus { border-color: #339af0; }
 
-    #trb-pro-root select, #trb-pro-root textarea, #trb-pro-root input[type="number"], #trb-pro-root input[type="text"] {
-      background: #14161a;
-      color: #f1f3f5;
-      border: 1px solid rgba(255, 255, 255, 0.13);
-      border-radius: 8px;
-      padding: 6px 8px;
-      width: 100%;
-      outline: none;
-    }
-    #trb-pro-root select:focus, #trb-pro-root textarea:focus, #trb-pro-root input:focus {
-      border-color: #339af0;
-    }
-
-    #trb-pro-root .trb-row { display: flex; gap: 6px; align-items: center; }
-    #trb-pro-root .trb-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
-
-    /* 現代開關列 */
-    #trb-pro-root .trb-switch-row {
+    .trb-row { display: flex; gap: 6px; align-items: center; }
+    .trb-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+    .trb-switch-row {
       display: flex; justify-content: space-between; align-items: center;
       padding: 5px 2px; font-size: 12px; color: #dee2e6; cursor: pointer;
     }
-    #trb-pro-root .trb-switch-row input { width: 15px; height: 15px; accent-color: #339af0; cursor: pointer; }
+    .trb-switch-row input { width: 15px; height: 15px; accent-color: #339af0; cursor: pointer; }
 
-    /* 訊息底欄 */
-    #trb-pro-root .trb-status-bar {
-      padding: 7px 12px;
-      background: rgba(0, 0, 0, 0.28);
-      border-top: 1px solid rgba(255, 255, 255, 0.07);
-      font-size: 11.5px;
-      min-height: 31px;
-      display: flex;
-      align-items: center;
-      word-break: break-word;
+    .trb-status-bar {
+      padding: 7px 12px; background: rgba(0, 0, 0, 0.28); border-top: 1px solid rgba(255, 255, 255, 0.07);
+      font-size: 11.5px; min-height: 31px; display: flex; align-items: center; word-break: break-word;
     }
-
-    /* 佇列與日誌清單 */
-    #trb-pro-root .trb-list-box {
+    .trb-list-box {
       max-height: 210px; overflow-y: auto; border: 1px solid rgba(255, 255, 255, 0.09);
       border-radius: 8px; background: #14161a; margin-top: 7px;
     }
-    #trb-pro-root .trb-list-item {
+    .trb-list-item {
       display: flex; justify-content: space-between; align-items: center; gap: 6px;
       padding: 5px 8px; border-bottom: 1px solid rgba(255, 255, 255, 0.05); font-size: 11.5px;
     }
-    #trb-pro-root .trb-list-item:last-child { border-bottom: none; }
-    #trb-pro-root .trb-link {
+    .trb-list-item:last-child { border-bottom: none; }
+    .trb-link {
       color: #74c0fc; text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1;
     }
-    #trb-pro-root .trb-link:hover { text-decoration: underline; }
-    #trb-pro-root .trb-dropzone-active { border-color: #339af0 !important; background: rgba(51, 154, 240, 0.12) !important; }
-    #trb-pro-root .trb-field-label { display: block; font-size: 11px; color: #adb5bd; margin-bottom: 3px; }
+    .trb-link:hover { text-decoration: underline; }
+    .trb-dropzone-active { border-color: #339af0 !important; background: rgba(51, 154, 240, 0.12) !important; }
+    .trb-field-label { display: block; font-size: 11px; color: #adb5bd; margin-bottom: 3px; }
   `;
-  document.head.appendChild(styleEl);
+  shadow.appendChild(shadowStyle);
 
   const SHIELD_SVG = `<svg viewBox="0 0 64 64" width="19" height="19" aria-hidden="true" style="flex-shrink:0;border-radius:5px">
     <rect width="64" height="64" rx="14" fill="#141517"/>
@@ -1809,7 +1946,7 @@
   </svg>`;
 
   const panel = document.createElement('div');
-  panel.id = 'trb-pro-root';
+  panel.className = 'trb-root';
   panel.innerHTML = `
     <div class="trb-pill" id="trb-pill" title="點擊展開檢舉＋封鎖 Pro 工作台">
       ${SHIELD_SVG}
@@ -1939,10 +2076,15 @@
           </div>
           <div style="margin-top:8px">
             <span class="trb-field-label">白名單（絕不檢舉／封鎖，換行或逗號分隔）</span>
-            <textarea id="trb-wl" rows="4" placeholder="@my_account&#10;@friend_account"></textarea>
+            <textarea id="trb-wl" rows="3" placeholder="@my_account&#10;@friend_account"></textarea>
           </div>
           <div class="trb-row" style="margin-top:7px">
             <button id="trb-save-settings" class="trb-btn trb-btn-ok" style="flex:1">儲存風控與白名單</button>
+          </div>
+          <div class="trb-row" style="margin-top:6px">
+            <button id="trb-export-backup" class="trb-btn trb-btn-sm" style="flex:1">匯出備份 JSON</button>
+            <button id="trb-import-backup" class="trb-btn trb-btn-sm" style="flex:1">還原備份 JSON</button>
+            <input type="file" id="trb-backup-file" accept=".json,application/json" style="display:none">
           </div>
           <div id="trb-hourly-info" style="margin-top:6px;font-size:11px;color:#adb5bd"></div>
         </div>
@@ -1960,7 +2102,8 @@
       <div class="trb-status-bar" id="trb-msg">就緒</div>
     </div>
   `;
-  document.body.appendChild(panel);
+  shadow.appendChild(panel);
+  document.body.appendChild(hostEl);
 
   for (const ev of ['keydown', 'keyup', 'keypress', 'paste', 'input']) {
     panel.addEventListener(ev, (e) => {
@@ -1970,26 +2113,28 @@
 
   function applyPanelPos() {
     if (state.panelPos && Number.isFinite(state.panelPos.left) && Number.isFinite(state.panelPos.top)) {
-      const left = Math.min(Math.max(8, state.panelPos.left), Math.max(8, window.innerWidth - 140));
+      const left = Math.min(Math.max(8, state.panelPos.left), Math.max(8, window.innerWidth - 150));
       const top = Math.min(Math.max(8, state.panelPos.top), Math.max(8, window.innerHeight - 60));
-      panel.style.left = `${left}px`;
-      panel.style.top = `${top}px`;
-      panel.style.right = 'auto';
-      panel.style.bottom = 'auto';
+      hostEl.style.left = `${left}px`;
+      hostEl.style.top = `${top}px`;
+      hostEl.style.right = 'auto';
+      hostEl.style.bottom = 'auto';
     } else {
-      panel.style.left = 'auto';
-      panel.style.top = 'auto';
-      panel.style.right = '18px';
-      panel.style.bottom = '18px';
+      hostEl.style.left = 'auto';
+      hostEl.style.top = 'auto';
+      hostEl.style.right = '18px';
+      hostEl.style.bottom = '18px';
     }
   }
+
+  window.addEventListener('resize', applyPanelPos);
 
   function applyMinimizedState() {
     panel.classList.toggle('is-minimized', Boolean(state.minimized));
   }
 
   function switchTab(tabName) {
-    saveState((s) => ({ ...s, activeTab: tabName }));
+    saveState((s) => ({ ...s, activeTab: tabName }), { replace: true });
     panel.querySelectorAll('.trb-tab').forEach((btn) => {
       btn.classList.toggle('is-active', btn.dataset.tab === tabName);
     });
@@ -2009,7 +2154,7 @@
     handle.addEventListener('mousedown', (e) => {
       if (e.target.closest('button')) return;
       dragging = true;
-      const rect = panel.getBoundingClientRect();
+      const rect = hostEl.getBoundingClientRect();
       dx = e.clientX - rect.left;
       dy = e.clientY - rect.top;
       e.preventDefault();
@@ -2017,30 +2162,29 @@
 
     window.addEventListener('mousemove', (e) => {
       if (!dragging) return;
-      const left = Math.min(Math.max(8, e.clientX - dx), Math.max(8, window.innerWidth - panel.offsetWidth - 8));
+      const left = Math.min(Math.max(8, e.clientX - dx), Math.max(8, window.innerWidth - hostEl.offsetWidth - 8));
       const top = Math.min(Math.max(8, e.clientY - dy), Math.max(8, window.innerHeight - 50));
-      panel.style.left = `${left}px`;
-      panel.style.top = `${top}px`;
-      panel.style.right = 'auto';
-      panel.style.bottom = 'auto';
+      hostEl.style.left = `${left}px`;
+      hostEl.style.top = `${top}px`;
+      hostEl.style.right = 'auto';
+      hostEl.style.bottom = 'auto';
     });
 
     window.addEventListener('mouseup', () => {
       if (!dragging) return;
       dragging = false;
-      const rect = panel.getBoundingClientRect();
-      saveState((s) => ({ ...s, panelPos: { left: Math.round(rect.left), top: Math.round(rect.top) } }));
+      const rect = hostEl.getBoundingClientRect();
+      saveState((s) => ({ ...s, panelPos: { left: Math.round(rect.left), top: Math.round(rect.top) } }), { replace: true });
     });
 
     handle.addEventListener('dblclick', (e) => {
       if (e.target.closest('button')) return;
-      saveState((s) => ({ ...s, panelPos: null }));
+      saveState((s) => ({ ...s, panelPos: null }), { replace: true });
       applyPanelPos();
       msg('面板位置已重置回右下角', 'info');
     });
   })();
 
-  // 支援直接拖放 .txt / .csv 到文字框匯入
   (function setupFileDrop() {
     const ta = panel.querySelector('#trb-list');
     ta.addEventListener('dragover', (e) => {
@@ -2123,7 +2267,7 @@
         resetBtn.className = 'trb-btn trb-btn-sm';
         resetBtn.textContent = '重設';
         resetBtn.onclick = () => {
-          saveState((s) => ({ ...s, done: resetHandleDone(s.done, q.handle) }));
+          saveState((s) => ({ ...s, done: resetHandleDone(s.done, q.handle) }), { replace: true });
           render();
         };
         row.appendChild(resetBtn);
@@ -2134,7 +2278,7 @@
       delBtn.textContent = '×';
       delBtn.title = '移出佇列';
       delBtn.onclick = () => {
-        saveState((s) => ({ ...s, queue: removeFromQueue(s.queue, q.handle) }));
+        saveState((s) => ({ ...s, queue: removeFromQueue(s.queue, q.handle) }), { replace: true });
         render();
       };
       row.appendChild(delBtn);
@@ -2183,7 +2327,7 @@
 
   function syncSettingsInputs() {
     const riskPane = panel.querySelector('[data-pane="risk"]');
-    if (riskPane && riskPane.contains(document.activeElement)) return;
+    if (riskPane && riskPane.contains(shadow.activeElement)) return;
     panel.querySelector('#trb-cd-min').value = String(state.cooldownMinSec);
     panel.querySelector('#trb-cd-max').value = String(state.cooldownMaxSec);
     panel.querySelector('#trb-retries').value = String(state.autoRetries);
@@ -2201,7 +2345,6 @@
     applyPanelPos();
     applyMinimizedState();
 
-    // 同步目前分頁
     panel.querySelectorAll('.trb-tab').forEach((btn) => {
       btn.classList.toggle('is-active', btn.dataset.tab === state.activeTab);
     });
@@ -2215,8 +2358,8 @@
     const item = h ? state.queue.find((q) => q.handle === h) : null;
     const doneEntry = h ? getDoneEntry(state.done, h) : null;
     const whitelisted = h ? isWhitelisted(h, state.whitelist) : false;
+    const isOwn = pageState === 'own_profile';
 
-    // 收合膠囊狀態
     panel.querySelector('#trb-pill-dot').classList.toggle('is-auto', Boolean(state.auto));
     panel.querySelector('#trb-pill-text').textContent =
       stats.effectiveTotal > 0
@@ -2225,7 +2368,6 @@
     panel.querySelector('#trb-shell').classList.toggle('is-auto-running', Boolean(state.auto));
     panel.querySelector('#trb-tab-qcount').textContent = stats.pending > 0 ? `(${stats.pending})` : '';
 
-    // 進度、ETA 與成功率徽章
     const avgSec = (state.cooldownMinSec + state.cooldownMaxSec) / 2 + 4;
     const etaMin = Math.ceil((stats.pending * avgSec) / 60);
     panel.querySelector('#trb-stats-text').textContent =
@@ -2243,7 +2385,6 @@
     const pct = stats.effectiveTotal > 0 ? Math.round((stats.processedInQueue / stats.effectiveTotal) * 100) : 0;
     panel.querySelector('#trb-progress-bar').style.width = `${pct}%`;
 
-    // 目前帳號卡片
     const handleEl = panel.querySelector('#trb-cur-handle');
     const badgeEl = panel.querySelector('#trb-page-badge');
     const noteEl = panel.querySelector('#trb-cur-note');
@@ -2251,8 +2392,11 @@
 
     if (h) {
       handleEl.textContent = `@${h}`;
-      addWlBtn.style.display = whitelisted ? 'none' : '';
-      if (whitelisted) {
+      addWlBtn.style.display = whitelisted || isOwn ? 'none' : '';
+      if (isOwn) {
+        badgeEl.className = 'trb-badge trb-b-wl';
+        badgeEl.textContent = '本人帳號保護';
+      } else if (whitelisted) {
         badgeEl.className = 'trb-badge trb-b-wl';
         badgeEl.textContent = '白名單保護';
       } else if (doneEntry) {
@@ -2278,7 +2422,10 @@
         badgeEl.textContent = '載入中…';
       }
 
-      if (item) {
+      if (isOwn) {
+        noteEl.textContent = '這是你自己的帳號，已自動鎖定操作';
+        noteEl.style.color = '#74c0fc';
+      } else if (item) {
         noteEl.textContent = item.note ? `備註：${item.note}` : '備註：未查證（請先確認）';
         noteEl.style.color = item.note ? '#dee2e6' : '#ffa94d';
       } else {
@@ -2296,7 +2443,6 @@
       addWlBtn.style.display = 'none';
     }
 
-    // 若啟用「依備註自動匹配檢舉理由」，顯示推薦理由
     const effectiveReasonId =
       state.autoMatchReason && item?.note
         ? inferReasonFromNote(item.note, state.reason)
@@ -2308,14 +2454,14 @@
     panel.querySelector('#trb-autob').checked = state.autoBlockOnly;
     panel.querySelector('#trb-auto-reason').checked = state.autoMatchReason;
 
-    const canAct = Boolean(h) && !whitelisted && !busy && !grabbingFans;
+    const canAct = Boolean(h) && !whitelisted && !isOwn && !busy && !grabbingFans;
     panel.querySelector('#trb-rb').disabled = !canAct;
     panel.querySelector('#trb-b').disabled = !canAct;
     panel.querySelector('#trb-skip').disabled = !h || busy || grabbingFans;
     panel.querySelector('#trb-stop-auto').style.display = state.auto ? '' : 'none';
 
     panel.querySelector('#trb-grab').style.display = /\/post\//.test(location.pathname) ? '' : 'none';
-    panel.querySelector('#trb-fans').style.display = h && !grabbingFans ? '' : 'none';
+    panel.querySelector('#trb-fans').style.display = h && !isOwn && !grabbingFans ? '' : 'none';
     panel.querySelector('#trb-fans-stop').style.display = grabbingFans ? '' : 'none';
 
     const retryBtn = panel.querySelector('#trb-retry-failed');
@@ -2328,14 +2474,14 @@
   }
 
   // =========================================================================
-  // 8. 互動事件與執行主控流程（含單筆自動重試＋熔斷）
+  // 8. 互動事件與執行主控流程（含兩段式防誤刪、備份還原、單筆自動重試＋熔斷）
   // =========================================================================
   panel.querySelector('#trb-min').onclick = () => {
-    saveState((s) => ({ ...s, minimized: true }));
+    saveState((s) => ({ ...s, minimized: true }), { replace: true });
     applyMinimizedState();
   };
   panel.querySelector('#trb-pill').onclick = () => {
-    saveState((s) => ({ ...s, minimized: false }));
+    saveState((s) => ({ ...s, minimized: false }), { replace: true });
     applyMinimizedState();
     render();
   };
@@ -2348,18 +2494,18 @@
   panel.querySelector('#trb-step-cancel').onclick = () => clearStepPrompt(false);
 
   panel.querySelector('#trb-reason').onchange = (e) => {
-    saveState((s) => ({ ...s, reason: resolveReason(e.target.value).id }));
+    saveState((s) => ({ ...s, reason: resolveReason(e.target.value).id }), { replace: true });
   };
   panel.querySelector('#trb-step').onchange = (e) => {
-    saveState((s) => ({ ...s, stepMode: e.target.checked }));
+    saveState((s) => ({ ...s, stepMode: e.target.checked }), { replace: true });
   };
   panel.querySelector('#trb-auto').onchange = (e) => setAuto(e.target.checked);
   panel.querySelector('#trb-autob').onchange = (e) => {
-    saveState((s) => ({ ...s, autoBlockOnly: e.target.checked }));
+    saveState((s) => ({ ...s, autoBlockOnly: e.target.checked }), { replace: true });
     msg(state.autoBlockOnly ? '自動模式切換為：只封鎖（不檢舉）' : '自動模式切換為：檢舉＋封鎖', 'info');
   };
   panel.querySelector('#trb-auto-reason').onchange = (e) => {
-    saveState((s) => ({ ...s, autoMatchReason: e.target.checked }));
+    saveState((s) => ({ ...s, autoMatchReason: e.target.checked }), { replace: true });
     render();
     msg(state.autoMatchReason ? '已開啟依備註自動匹配理由' : '已關閉依備註自動匹配理由', 'info');
   };
@@ -2371,7 +2517,7 @@
       ...s,
       whitelist: [...new Set([...s.whitelist, h])],
       done: resetHandleDone(s.done, h),
-    }));
+    }), { replace: true });
     addLog(`將 @${h} 加入白名單保護`, 'ok');
     render();
     msg(`已將 @${h} 加入白名單，不會再對其操作`, 'ok');
@@ -2470,21 +2616,25 @@
       const res = retryFailed(s.done);
       count = res.retried;
       return { ...s, done: res.done, consecutiveFailures: 0 };
-    });
+    }, { replace: true });
     addLog(`重試失敗帳號：${count} 人重新排回待處理`, 'info');
     render();
     msg(count > 0 ? `已將 ${count} 個失敗帳號重新排回待處理` : '沒有失敗紀錄可重試', 'ok');
   };
 
-  panel.querySelector('#trb-export-csv').onclick = () => {
-    const csv = exportRecordsCsv(state.queue, state.done);
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+  function downloadFile(content, filename, mime) {
+    const blob = new Blob([content], { type: mime });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `threads-report-block-pro-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = filename;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 3000);
+  }
+
+  panel.querySelector('#trb-export-csv').onclick = () => {
+    const csv = exportRecordsCsv(state.queue, state.done);
+    downloadFile(csv, `threads-report-block-pro-${new Date().toISOString().slice(0, 10)}.csv`, 'text/csv;charset=utf-8');
     msg('已匯出處理紀錄 CSV', 'ok');
   };
 
@@ -2502,8 +2652,26 @@
     }
   };
 
-  panel.querySelector('#trb-clear').onclick = () => {
-    if (!confirm('清空佇列和已處理紀錄？（保留白名單與風控設定，同時關閉自動模式）')) return;
+  // 兩段式內嵌清空確認（不再呼叫瀏覽器原生 confirm()）
+  let clearConfirmTimer = null;
+  const clearBtn = panel.querySelector('#trb-clear');
+  clearBtn.onclick = () => {
+    if (!clearBtn.dataset.armed) {
+      clearBtn.dataset.armed = '1';
+      clearBtn.textContent = '確定清空？';
+      clearBtn.classList.add('trb-btn-warn');
+      msg('再點一次「確定清空？」將清除佇列與紀錄（保留白名單與設定）', 'warn');
+      clearConfirmTimer = setTimeout(() => {
+        delete clearBtn.dataset.armed;
+        clearBtn.textContent = '清空';
+        clearBtn.classList.remove('trb-btn-warn');
+      }, 3500);
+      return;
+    }
+    clearTimeout(clearConfirmTimer);
+    delete clearBtn.dataset.armed;
+    clearBtn.textContent = '清空';
+    clearBtn.classList.remove('trb-btn-warn');
     saveState((s) => ({ ...s, queue: [], done: {}, auto: false, consecutiveFailures: 0 }), { replace: true });
     addLog('清空佇列與處理紀錄', 'warn');
     render();
@@ -2537,6 +2705,34 @@
     msg('風控設定與白名單已儲存', 'ok');
   };
 
+  panel.querySelector('#trb-export-backup').onclick = () => {
+    const json = serializeBackupJson(state);
+    downloadFile(json, `threads-report-block-pro-backup-${new Date().toISOString().slice(0, 10)}.json`, 'application/json;charset=utf-8');
+    msg('已匯出完整設定與白名單備份 JSON', 'ok');
+  };
+
+  const backupInput = panel.querySelector('#trb-backup-file');
+  panel.querySelector('#trb-import-backup').onclick = () => backupInput.click();
+  backupInput.onchange = () => {
+    const file = backupInput.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const nextState = parseBackupJson(String(reader.result || ''), state);
+        saveState(() => nextState, { replace: true });
+        addLog(`從備份檔還原：佇列 ${state.queue.length} 人、白名單 ${state.whitelist.length} 人`, 'ok');
+        render();
+        msg(`還原成功（佇列 ${state.queue.length}、白名單 ${state.whitelist.length}，自動模式已安全關閉）`, 'ok');
+      } catch (err) {
+        msg(`還原失敗：${err.message}`, 'err');
+      } finally {
+        backupInput.value = '';
+      }
+    };
+    reader.readAsText(file);
+  };
+
   panel.querySelector('#trb-clear-logs').onclick = () => {
     saveState((s) => ({ ...s, logs: [] }), { replace: true });
     renderLogs();
@@ -2551,6 +2747,7 @@
         : location.pathname;
     const info = {
       version: VERSION,
+      runtime: HAS_GM ? 'tampermonkey' : HAS_CHROME_STORAGE ? 'chrome_extension' : 'web',
       lang: document.documentElement.lang || navigator.language,
       pathType,
       pageState: detectPageState(),
@@ -2579,7 +2776,7 @@
       ...s,
       auto: on,
       consecutiveFailures: on ? 0 : s.consecutiveFailures,
-    }));
+    }), { replace: true });
     addLog(on ? '開啟自動連續模式' : `停止自動連續模式${reasonMsg ? `（${reasonMsg}）` : ''}`, on ? 'info' : 'warn');
     render();
     msg(reasonMsg || (on ? '自動模式已開啟（隨機冷卻＋熔斷保護，Esc 停）' : '自動模式已停止'), on ? 'info' : 'warn');
@@ -2621,14 +2818,18 @@
 
   async function run(withReport) {
     const h = currentHandle();
-    if (busy || grabbingFans || !h) return;
+    if (!storageHydrated || busy || grabbingFans || !h) return;
+
+    if (isOwnProfilePage(h)) {
+      msg('這是你自己的帳號，已自動保護禁止操作', 'warn');
+      return;
+    }
 
     if (isWhitelisted(h, state.whitelist)) {
       msg(`@${h} 在白名單中，已拒絕操作`, 'warn');
       return;
     }
 
-    // 檢查每小時安全上限
     if (state.hourlySoftLimit > 0) {
       const recentCount = (state.actionTimestamps || []).filter((ts) => Date.now() - ts < 3600 * 1000).length;
       if (recentCount >= state.hourlySoftLimit) {
@@ -2722,7 +2923,7 @@
         saveState((s) => {
           failures = (s.consecutiveFailures || 0) + 1;
           return { ...s, consecutiveFailures: failures };
-        });
+        }, { replace: true });
         addLog(`@${h} 失敗（連敗 ${failures}/${state.maxConsecutiveFailures}）：${e.message}`, 'err');
         render();
 
@@ -2747,7 +2948,7 @@
 
   function next() {
     const h = currentHandle();
-    if (h && !getDoneEntry(state.done, h) && !isWhitelisted(h, state.whitelist) && isAlreadyBlockedPage()) {
+    if (h && !getDoneEntry(state.done, h) && !isWhitelisted(h, state.whitelist) && !isOwnProfilePage(h) && isAlreadyBlockedPage()) {
       recordDone(h, 'blocked', '已經封鎖過');
     }
 
@@ -2774,7 +2975,7 @@
     next();
   }
 
-  // 全域快捷鍵（完整排除修飾鍵與輸入狀態）
+  // 全域快捷鍵（支援 Shadow DOM 焦點判斷，排除修飾鍵與輸入狀態）
   document.addEventListener('keydown', (e) => {
     if (e.isComposing) return;
 
@@ -2791,8 +2992,9 @@
     }
 
     if (e.ctrlKey || e.metaKey || e.altKey) return;
-    const t = e.target;
-    if (t && (t.isContentEditable || /INPUT|TEXTAREA|SELECT/.test(t.tagName))) return;
+    const path = typeof e.composedPath === 'function' ? e.composedPath() : [e.target];
+    const activeTarget = path[0];
+    if (activeTarget && (activeTarget.isContentEditable || /INPUT|TEXTAREA|SELECT/.test(activeTarget.tagName))) return;
 
     const k = e.key.toLowerCase();
     if (k === 'j') next();
@@ -2802,7 +3004,7 @@
   });
 
   // =========================================================================
-  // 9. SPA 換頁監聽與頁面狀態排程（零 innerText Reflow）
+  // 9. 跨隔離世界 SPA 換頁監聽（Navigation API + 備援輪詢）
   // =========================================================================
   let lastPath = location.pathname;
   let pageEnteredAt = Date.now();
@@ -2817,26 +3019,20 @@
     lastDetectedPageState = '';
     clearStepPrompt(false);
     setStage(0);
-    state = mergeState(state, readStoredState());
+    if (HAS_GM) {
+      state = mergeState(state, readStoredState(), { preferRemote: true });
+    }
     render();
   }
 
-  const origPushState = history.pushState;
-  history.pushState = function (...args) {
-    const ret = origPushState.apply(this, args);
-    onRouteChange();
-    return ret;
-  };
-  const origReplaceState = history.replaceState;
-  history.replaceState = function (...args) {
-    const ret = origReplaceState.apply(this, args);
-    onRouteChange();
-    return ret;
-  };
+  if (typeof window.navigation !== 'undefined' && typeof window.navigation.addEventListener === 'function') {
+    window.navigation.addEventListener('navigatesuccess', () => setTimeout(onRouteChange, 50));
+  }
   window.addEventListener('popstate', onRouteChange);
 
   setInterval(() => {
     onRouteChange();
+    if (!storageHydrated) return;
 
     const h = currentHandle();
     const pState = detectPageState();
@@ -2861,8 +3057,8 @@
 
     if (!state.auto) return;
 
-    if (isWhitelisted(h, state.whitelist)) {
-      msg(`@${h} 在白名單中，自動跳過…`, 'info');
+    if (pState === 'own_profile' || isWhitelisted(h, state.whitelist)) {
+      msg(pState === 'own_profile' ? '本人帳號已自動跳過…' : `@${h} 在白名單中，自動跳過…`, 'info');
       skippingNotFound = true;
       setTimeout(next, 900);
       return;
@@ -2875,7 +3071,6 @@
       return;
     }
 
-    // 耐心等待慢網載入最多 10 秒，大幅降低誤判失敗
     if (pState === 'loading' && elapsed < 10000) {
       msg(`自動模式：等待 @${h} 主頁就緒…（${Math.ceil((10000 - elapsed) / 1000)}s，Esc 停）`, 'info');
       return;

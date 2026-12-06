@@ -38,12 +38,25 @@ if (pkg.version !== version) {
 execFileSync(process.execPath, ['--check', extContent], { stdio: 'inherit' });
 execFileSync(process.execPath, ['--check', path.join(extDir, 'popup.js')], { stdio: 'inherit' });
 
-// 4. Package Chrome Web Store / Edge Add-ons upload ZIP
-fs.mkdirSync(distDir, { recursive: true });
-const zipName = `threads-report-block-pro-v${version}.zip`;
-const zipPath = path.join(distDir, zipName);
-if (fs.existsSync(zipPath)) fs.unlinkSync(zipPath);
+// 4. Cross-platform ZIP packaging (Linux/macOS zip, Windows PowerShell Compress-Archive)
+function buildZip(sourceDir, outZip) {
+  if (fs.existsSync(outZip)) fs.unlinkSync(outZip);
+  if (process.platform === 'win32') {
+    const psCmd = `Compress-Archive -Path '${sourceDir}\\*' -DestinationPath '${outZip}' -Force`;
+    execFileSync('powershell.exe', ['-NoProfile', '-Command', psCmd], { stdio: 'inherit' });
+  } else {
+    execFileSync('zip', ['-r', '-q', outZip, '.'], { cwd: sourceDir, stdio: 'inherit' });
+  }
+}
 
-execFileSync('zip', ['-r', '-q', zipPath, '.'], { cwd: extDir, stdio: 'inherit' });
-const sizeKb = (fs.statSync(zipPath).size / 1024).toFixed(1);
-console.log(`Built extension v${version}: extension/content.js synced & dist/${zipName} (${sizeKb} KB)`);
+fs.mkdirSync(distDir, { recursive: true });
+const versionedName = `threads-report-block-pro-v${version}.zip`;
+const stableName = 'threads-report-block-pro-extension.zip';
+const versionedPath = path.join(distDir, versionedName);
+const stablePath = path.join(distDir, stableName);
+
+buildZip(extDir, versionedPath);
+fs.copyFileSync(versionedPath, stablePath);
+
+const sizeKb = (fs.statSync(versionedPath).size / 1024).toFixed(1);
+console.log(`Built extension v${version}: dist/${versionedName} & dist/${stableName} (${sizeKb} KB)`);

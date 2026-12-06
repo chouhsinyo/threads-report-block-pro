@@ -66,14 +66,51 @@ test('inferReasonFromNote matches Chinese and English keywords and falls back sa
   assert.equal(core.inferReasonFromNote('普通備註無關鍵字', 'spam'), 'spam');
 });
 
-test('decideReportWizardAction handles multi-step, A/B skipped steps, i18n, block shortcut, and rate limit', () => {
-  // 1. Rate limit takes highest priority
+test('scoreMenuCandidate ranks true ⋯ button highest and rejects IG/Bell/Share/Anchor buttons', () => {
+  const trueMore = core.scoreMenuCandidate({
+    inFollowersRow: true,
+    isRightmostInRow: true,
+    hasMoreAria: true,
+    hasThreeDotSvg: true,
+    isAnchor: false,
+    ariaLabel: '更多',
+  });
+  const rowOnlyFallback = core.scoreMenuCandidate({
+    inFollowersRow: true,
+    isRightmostInRow: true,
+    hasMoreAria: false,
+    hasThreeDotSvg: false,
+    isAnchor: false,
+    ariaLabel: '',
+  });
+  const bellBtn = core.scoreMenuCandidate({
+    inFollowersRow: true,
+    isRightmostInRow: false,
+    hasMoreAria: false,
+    hasThreeDotSvg: false,
+    isAnchor: false,
+    ariaLabel: '開啟通知',
+  });
+  const igAnchor = core.scoreMenuCandidate({
+    inFollowersRow: true,
+    isRightmostInRow: false,
+    hasMoreAria: false,
+    hasThreeDotSvg: false,
+    isAnchor: true,
+    ariaLabel: 'Instagram',
+  });
+
+  assert.equal(trueMore > rowOnlyFallback, true);
+  assert.equal(bellBtn < 0, true);
+  assert.equal(igAnchor < 0, true);
+});
+
+test('decideReportWizardAction handles multi-step, radio+Next, i18n, block shortcut guard, and rate limit', () => {
   assert.equal(
     core.decideReportWizardAction({ dialogText: '請稍後再試，我們限制了你在 Threads 上的操作頻率', buttons: ['好'] }, 'spam').action,
     'rate_limit'
   );
 
-  // 2. First page with Report profile (zh-TW)
   const step1 = core.decideReportWizardAction(
     { dialogText: '檢舉', buttons: ['檢舉貼文', '檢舉個人檔案'] },
     'spam'
@@ -81,7 +118,6 @@ test('decideReportWizardAction handles multi-step, A/B skipped steps, i18n, bloc
   assert.equal(step1.action, 'click');
   assert.equal(step1.targetText, '檢舉個人檔案');
 
-  // 3. Second page -> shouldn't be on Threads (English with trailing period)
   const step2 = core.decideReportWizardAction(
     {
       dialogText: 'Why are you reporting this account?',
@@ -92,7 +128,14 @@ test('decideReportWizardAction handles multi-step, A/B skipped steps, i18n, bloc
   assert.equal(step2.action, 'click');
   assert.equal(step2.targetText, "It's posting content that shouldn't be on Threads.");
 
-  // 4. Direct age reason on same page (zh-CN fuzzy match)
+  // Radio selected + Next button
+  const radioNext = core.decideReportWizardAction(
+    { dialogText: 'Select reason', buttons: ['Scam or fraud', 'Next'], hasSelectedOption: true },
+    'scam'
+  );
+  assert.equal(radioNext.action, 'click');
+  assert.equal(radioNext.targetText, 'Next');
+
   const ageStep = core.decideReportWizardAction(
     {
       dialogText: '举报个人主页',
@@ -103,7 +146,6 @@ test('decideReportWizardAction handles multi-step, A/B skipped steps, i18n, bloc
   assert.equal(ageStep.action, 'click');
   assert.equal(ageStep.targetText, '可能未满最低年龄限制');
 
-  // 5. Age info page -> submit button "檢舉"
   const ageSubmit = core.decideReportWizardAction(
     { dialogText: '關於檢舉未滿最低年齡限制的用戶 說明文字', buttons: ['檢舉', '取消'] },
     'age'
@@ -111,7 +153,6 @@ test('decideReportWizardAction handles multi-step, A/B skipped steps, i18n, bloc
   assert.equal(ageSubmit.action, 'click');
   assert.equal(ageSubmit.targetText, '檢舉');
 
-  // 6. Guidelines confirmation page -> Submit report
   const guidelineSubmit = core.decideReportWizardAction(
     { dialogText: '社群守則說明', buttons: ['提交檢舉'] },
     'hate'
@@ -119,23 +160,23 @@ test('decideReportWizardAction handles multi-step, A/B skipped steps, i18n, bloc
   assert.equal(guidelineSubmit.action, 'click');
   assert.equal(guidelineSubmit.targetText, '提交檢舉');
 
-  // 7. Success page WITH direct block shortcut
+  // Success page with block shortcut
   const successBlock = core.decideReportWizardAction(
     { dialogText: '謝謝你的意見回饋', buttons: ['封鎖 @spammer', '完成'] },
     'spam',
-    { wantBlockShortcut: true }
+    { wantBlockShortcut: true, triedBlockShortcut: false }
   );
   assert.equal(successBlock.action, 'click_block_shortcut');
   assert.equal(successBlock.targetText, '封鎖 @spammer');
 
-  // 8. Success page WITHOUT block shortcut
-  const successDone = core.decideReportWizardAction(
-    { dialogText: 'Thanks for reporting this profile', buttons: ['Done'] },
-    'age',
-    { wantBlockShortcut: true }
+  // Once triedBlockShortcut is true, falls back to success/Done instead of looping
+  const afterTriedShortcut = core.decideReportWizardAction(
+    { dialogText: '謝謝你的意見回饋', buttons: ['封鎖 @spammer', '完成'] },
+    'spam',
+    { wantBlockShortcut: true, triedBlockShortcut: true }
   );
-  assert.equal(successDone.action, 'success');
-  assert.equal(successDone.targetText, 'Done');
+  assert.equal(afterTriedShortcut.action, 'success');
+  assert.equal(afterTriedShortcut.targetText, '完成');
 });
 
 test('parseWhitelist and isWhitelisted normalize case and separators', () => {
@@ -230,14 +271,40 @@ test('migrateState upgrades legacy v0.5.0 state cleanly', () => {
   assert.equal(migrated.cooldownMinSec >= core.MIN_COOLDOWN_SEC, true);
 });
 
+test('mergeState respects updatedAt so defaultState never overwrites saved settings on async hydration', () => {
+  const freshDefault = core.defaultState(); // updatedAt: 0, auto: false, reason: 'age'
+  const savedRemote = core.migrateState({
+    updatedAt: 5000,
+    auto: true,
+    reason: 'scam',
+    stepMode: false,
+    cooldownMinSec: 12,
+    cooldownMaxSec: 20,
+    minimized: true,
+    queue: [{ handle: 'bot1', note: 'scam' }],
+    logs: [{ time: '10:00:00', level: 'ok', text: 'saved log' }],
+  });
+
+  const merged = core.mergeState(freshDefault, savedRemote);
+  assert.equal(merged.auto, true);
+  assert.equal(merged.reason, 'scam');
+  assert.equal(merged.stepMode, false);
+  assert.equal(merged.cooldownMinSec, 12);
+  assert.equal(merged.minimized, true);
+  assert.equal(merged.logs.length, 1);
+  assert.equal(merged.queue.length, 1);
+});
+
 test('mergeState combines multi-tab updates without losing done entries or queue items', () => {
   const tabA = core.migrateState({
+    updatedAt: 200,
     queue: [{ handle: 'a', note: '' }, { handle: 'b', note: 'from A' }],
     done: { a: { status: 'done', text: '已封鎖', at: 200 } },
     whitelist: ['me'],
     lastAction: 200,
   });
   const tabB = core.migrateState({
+    updatedAt: 300,
     queue: [{ handle: 'b', note: '' }, { handle: 'c', note: 'from B' }],
     done: {
       a: { status: 'failed', text: '失敗', at: 100 },
@@ -254,6 +321,29 @@ test('mergeState combines multi-tab updates without losing done entries or queue
   assert.equal(merged.done.c.status, 'done');
   assert.deepEqual(merged.whitelist.sort(), ['friend', 'me']);
   assert.equal(merged.lastAction, 300);
+});
+
+test('serializeBackupJson and parseBackupJson roundtrip safely and force auto=false', () => {
+  const original = core.migrateState({
+    auto: true,
+    reason: 'bullying',
+    cooldownMinSec: 10,
+    cooldownMaxSec: 18,
+    whitelist: ['my_acc', 'friend'],
+    queue: [{ handle: 'troll_1', note: 'harass' }],
+    done: { troll_2: { status: 'done', text: '已封鎖', at: 1000 } },
+  });
+
+  const json = core.serializeBackupJson(original);
+  const restored = core.parseBackupJson(json, core.defaultState());
+  assert.equal(restored.auto, false);
+  assert.equal(restored.reason, 'bullying');
+  assert.equal(restored.cooldownMinSec, 10);
+  assert.deepEqual(restored.whitelist, ['my_acc', 'friend']);
+  assert.equal(restored.queue[0].handle, 'troll_1');
+  assert.equal(restored.done.troll_2.status, 'done');
+
+  assert.throws(() => core.parseBackupJson('{"bad":true}', core.defaultState()));
 });
 
 test('retryFailed clears only failed entries and computeSuccessRate calculates accuracy correctly', () => {
@@ -343,6 +433,7 @@ test('extension/manifest.json is valid MV3, minimal permissions, and version-syn
   assert.equal(manifest.manifest_version, 3);
   assert.equal(manifest.version, core.VERSION);
   assert.deepEqual(manifest.permissions, ['storage']);
+  assert.equal(manifest.homepage_url, 'https://github.com/chouhsinyo/threads-report-block-pro');
   for (const iconPath of Object.values(manifest.icons)) {
     assert.equal(fs.existsSync(path.join(root, 'extension', iconPath)), true, `Missing icon ${iconPath}`);
   }

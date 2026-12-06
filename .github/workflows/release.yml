@@ -1,0 +1,29 @@
+name: Release Extension Package
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Build, lint & test
+        run: npm run check
+      - name: Publish GitHub Release with Extension ZIP
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" \
+            dist/threads-report-block-pro-extension.zip \
+            dist/threads-report-block-pro-${GITHUB_REF_NAME}.zip \
+            --title "Threads 檢舉＋封鎖小幫手 Pro ${GITHUB_REF_NAME}" \
+            --generate-notes
