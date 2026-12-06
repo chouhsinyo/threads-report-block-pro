@@ -22,16 +22,16 @@
 <a id="繁體中文"></a>
 ## 繁體中文
 
-全新設計的 Threads 網頁版封鎖與檢舉輔助瀏覽器擴充功能（**最新版本：`v2.4.1`**，Manifest V3，適用 Chrome / Edge / Brave，**預設為只封鎖模式**、**支援背景分頁不中斷持續執行**、**萬筆佇列低記憶體分片儲存**，需要時亦可一鍵檢舉＋封鎖）。
+全新設計的 Threads 網頁版封鎖與檢舉輔助瀏覽器擴充功能（**最新版本：`v2.4.2`**，Manifest V3，適用 Chrome / Edge / Brave，**預設為只封鎖模式**、**支援背景分頁不中斷持續執行**、**萬筆佇列低記憶體分片儲存**，需要時亦可一鍵檢舉＋封鎖）。
 
 > 本專案基於 [davidberger1210/threads-report-block](https://github.com/davidberger1210/threads-report-block)（MIT License）全面重構並獨立維護。
 
-### 📦 最新版本下載（`v2.4.1` — 下載 ZIP 後 30 秒完成安裝）
+### 📦 最新版本下載（`v2.4.2` — 下載 ZIP 後 30 秒完成安裝）
 
 | 項目 | 下載連結 | 說明 |
 |---|---|---|
 | **Chrome / Edge / Brave 擴充功能（永遠最新）** | 👉 **[下載 threads-report-block-pro-extension.zip](https://github.com/chouhsinyo/threads-report-block-pro/releases/latest/download/threads-report-block-pro-extension.zip)** | 推薦：直接指向最新 Release ZIP |
-| **指定版本 `v2.4.1` 套件** | 👉 **[下載 threads-report-block-pro-v2.4.1.zip](https://github.com/chouhsinyo/threads-report-block-pro/releases/download/v2.4.1/threads-report-block-pro-v2.4.1.zip)** | 完整修正 N1～N6＋R3 共 7 項高／中風險審查項目 |
+| **指定版本 `v2.4.2` 套件** | 👉 **[下載 threads-report-block-pro-v2.4.2.zip](https://github.com/chouhsinyo/threads-report-block-pro/releases/download/v2.4.2/threads-report-block-pro-v2.4.2.zip)** | 修正 M1 名單略過提示／中文備註與 M2 選單零全頁掃描 |
 | **所有歷史版本 & 審查報告** | 👉 **[GitHub Releases 發布頁面](https://github.com/chouhsinyo/threads-report-block-pro/releases)** ｜ **[審查報告與修正紀錄](./docs/CODE_REVIEW_AND_FIXES.md)** | 含完整中英文審查報告與驗證過程 |
 
 **30 秒載入步驟**：
@@ -44,14 +44,14 @@
 
 ---
 
-### 🚀 `v2.4.1` 深度審查補強與效能／記憶體升級摘要
+### 🚀 `v2.4.2` 深度審查補強與效能／記憶體升級摘要
 
 完整中英文審查報告與技術細節請見 👉 **[docs/CODE_REVIEW_AND_FIXES.md](./docs/CODE_REVIEW_AND_FIXES.md)**：
 
-- **主頁頂部偵測免疫深層 DOM 與 SVG（N1）**：`scanProfileHeader()` 與選單定位改為先掃 `main` 前 80 個按鈕，再用「跳過整棵 `<svg>` 子樹」的 `TreeWalker`（上限 2,500 非 SVG 節點＋高度抽樣早停），千篇貼文依然 O(1) 不卡頓，也絕不因 SVG `path` 過多漏判按鈕而連敗熔斷。
-- **跨分頁分桶安全合併與零遺失遷移（N2 / N4 / N6）**：32 個 `done` 分桶改為寫入前 Read-Modify-Write 合併（`mergeDoneBucket`）且全面跨分頁同步，多分頁寫入同桶不再互蓋；舊版 `v2` 資料遷移必須等待新分片確認寫入成功後才刪除舊 key，寫入失敗零資料遺失。
-- **名單解析精準兼顧防誤封與實用性（N3）**：持續攔截 `This is spam`、`Accounts to block:`、CSV 表頭與網域／檔名，同時完整支援 `spammer 洗版`（小寫帳號＋中文備註）與 `user1, user2, user3`（逗號／分號多帳號同行）。
-- **節流監聽與手動停權頁保護（N5 / R3）**：`waitFor()` 的 `MutationObserver` 加入 80ms leading+trailing 時間節流避免高頻重掃；手動瀏覽不在佇列中的已停權／不存在帳號絕不自動記錄或導走。
+- **名單匯入零靜默略過＋完整中文備註支援（M1）**：支援 `Spammer 洗版`、`test 洗版`、`user1, user2, user3` 等各種常見格式，同時持續攔截英文句子（`This is spam`、`Accounts to block:`）、冒號標題（`Note: ...`）與 CSV 表頭；匯入時若有任何非帳號行被略過，會明確提示「略過 N 行非帳號（若誤略過請加 `@`）」。
+- **選單等待零全頁葉節點掃描（M2）**：新增 `findMenuActionItem()` 僅掃描已開啟的 `menu`/`dialog`、`[role="menuitem"]` 或獨立 Portal 浮層，並於 `findByTexts()` 預設禁止對整個 `document`/`body` 做全頁 `span,div` 遍歷，即使在千篇貼文主頁等待選單也維持 < 0.2ms。
+- **主頁頂部偵測免疫深層 DOM 與 SVG（N1）**：雙階段掃描先查 `main` 前 80 個按鈕，再用跳過 `<svg>` 子樹的 `TreeWalker`（上限 2,500 非 SVG 節點＋高度抽樣早停）。
+- **跨分頁 32 分桶安全合併與零遺失遷移（N2 / N4 / N6 / R3）**：寫入單桶前 Read-Modify-Write 合併不互蓋、確認寫入成功後才清理舊版 `v2` key；手動瀏覽不在佇列中的停權頁絕不自動導走。
 
 ---
 
@@ -96,16 +96,16 @@
 <a id="english"></a>
 ## English
 
-**Threads Report & Block Pro** (**Latest: `v2.4.1`**) is a redesigned, high-reliability Manifest V3 browser extension for Threads web (`threads.com` / `threads.net`), compatible with Chrome, Edge, and Brave. **Defaults safely to Block-Only mode** (step confirmation OFF by default), **keeps running uninterrupted in background tabs**, and uses **v3 sharded low-memory storage** for 10,000+ account queues.
+**Threads Report & Block Pro** (**Latest: `v2.4.2`**) is a redesigned, high-reliability Manifest V3 browser extension for Threads web (`threads.com` / `threads.net`), compatible with Chrome, Edge, and Brave. **Defaults safely to Block-Only mode** (step confirmation OFF by default), **keeps running uninterrupted in background tabs**, and uses **v3 sharded low-memory storage** for 10,000+ account queues.
 
 > Forked & independently rewritten from [davidberger1210/threads-report-block](https://github.com/davidberger1210/threads-report-block) under the MIT License.
 
-### 📦 Latest Download (`v2.4.1` — 30-Second Unpacked ZIP Setup)
+### 📦 Latest Download (`v2.4.2` — 30-Second Unpacked ZIP Setup)
 
 | Package | Direct Download | Notes |
 |---|---|---|
 | **Chrome / Edge / Brave Extension (Always Latest)** | 👉 **[Download threads-report-block-pro-extension.zip](https://github.com/chouhsinyo/threads-report-block-pro/releases/latest/download/threads-report-block-pro-extension.zip)** | Recommended: always points to the latest release ZIP |
-| **Pinned `v2.4.1` Extension ZIP** | 👉 **[Download threads-report-block-pro-v2.4.1.zip](https://github.com/chouhsinyo/threads-report-block-pro/releases/download/v2.4.1/threads-report-block-pro-v2.4.1.zip)** | Fixes all 7 Round-4 audit findings (N1–N6 + R3) |
+| **Pinned `v2.4.2` Extension ZIP** | 👉 **[Download threads-report-block-pro-v2.4.2.zip](https://github.com/chouhsinyo/threads-report-block-pro/releases/download/v2.4.2/threads-report-block-pro-v2.4.2.zip)** | Fixes M1 (bare-handle CJK notes + skipped-line count) & M2 (zero full-doc leaf scan while awaiting menu) |
 | **All Releases & Audit Report** | 👉 **[GitHub Releases](https://github.com/chouhsinyo/threads-report-block-pro/releases)** · **[Code Review & Fix Log](./docs/CODE_REVIEW_AND_FIXES.md)** | Full bilingual review report & verification details |
 
 **30-Second Steps**:
@@ -118,14 +118,14 @@
 
 ---
 
-### 🚀 `v2.4.1` Audit Hardening & Reliability Highlights
+### 🚀 `v2.4.2` Audit Hardening & Reliability Highlights
 
 See the full bilingual technical write-up and verification details in 👉 **[docs/CODE_REVIEW_AND_FIXES.md](./docs/CODE_REVIEW_AND_FIXES.md)**:
 
-- **SVG & Deep-DOM Safe Header Detection (N1)**: `scanProfileHeader()` and menu candidate lookup now inspect the first 80 buttons/links directly before running an SVG-skipping `TreeWalker` (up to 2,500 non-SVG nodes with viewport-height early stop) — preventing false failures even on deeply nested React headers while staying O(1) on 1,000-post profiles.
-- **Conflict-Free Bucket Sync & Safe Migration (N2 / N4 / N6)**: All 32 `done` buckets perform Read-Modify-Write merging (`mergeDoneBucket`) across tabs without clobbering concurrent writes; legacy `v2` keys are deleted only after confirming new v3 sharded keys wrote successfully.
-- **Balanced Bare-Handle & Multi-Handle Parsing (N3)**: Keeps rejecting English sentences (`This is spam`, `Accounts to block:`), CSV headers, and domains while supporting lowercase handle + CJK notes (`spammer 洗版`) and comma/semicolon lists (`user1, user2, user3`).
-- **Throttled `waitFor` & Manual `not_found` Guard (N5 / R3)**: Added 80ms leading+trailing throttling to `waitFor()`'s `MutationObserver` to avoid rescanning on every DOM mutation; manually visiting an out-of-queue suspended account will never auto-record or redirect away.
+- **Zero Silent Drops + Capitalized/Common-Word Handle Support (M1)**: Accepts `Spammer 洗版`, `test 洗版`, and `user1, user2, user3` while continuing to reject English sentences (`This is spam`, `Accounts to block:`), colon headings (`Note: ...`), and CSV headers; imports now explicitly report how many non-account lines were skipped (`略過 N 行`).
+- **Zero Full-Document Leaf Scans While Awaiting Menus (M2)**: Added `findMenuActionItem()` scoped strictly to active `menu`/`dialog`, `[role="menuitem"]`, or independent portal overlays, and disabled whole-document `span,div` leaf fallbacks in `findByTexts()` so waiting for a popover on a 1,000-post profile never stalls the main thread.
+- **SVG & Deep-DOM Safe Header Detection (N1)**: Two-stage scan checks the first 80 buttons/links directly before an SVG-skipping `TreeWalker` (up to 2,500 non-SVG nodes with height early stop).
+- **Conflict-Free Sharded Sync & Safe Migration (N2 / N4 / N6 / R3)**: Read-Modify-Write merging across all 32 `done` buckets, write-verified legacy key cleanup, and manual `not_found` visits never auto-redirect.
 
 ---
 

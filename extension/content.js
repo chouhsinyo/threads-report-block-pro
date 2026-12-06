@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Threads 檢舉＋封鎖小幫手 Pro
 // @namespace    chouhsinyo/threads-report-block-pro
-// @version      2.4.1
+// @version      2.4.2
 // @description  全新設計的 Threads 網頁版封鎖＋檢舉工作台（預設為只封鎖模式，支援背景分頁持續執行）：一鍵開關啟用/停用、Shadow DOM 隔離介面、信心分數選單定位、狀態機檢舉引擎、MutationObserver 即時偵測與分片低記憶體儲存、自動重試與封鎖驗證、白名單與本人帳號保護、風控熔斷與多語系支援。
 // @icon         data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0Ij48ZGVmcz48bGluZWFyR3JhZGllbnQgaWQ9ImJnIiB4MT0iMCIgeTE9IjAiIHgyPSIxIiB5Mj0iMSI+PHN0b3Agb2Zmc2V0PSIwJSIgc3RvcC1jb2xvcj0iIzFmMjIyOCIvPjxzdG9wIG9mZnNldD0iMTAwJSIgc3RvcC1jb2xvcj0iIzExMTIxNiIvPjwvbGluZWFyR3JhZGllbnQ+PGxpbmVhckdyYWRpZW50IGlkPSJzaGllbGQiIHgxPSIwIiB5MT0iMCIgeDI9IjEiIHkyPSIxIj48c3RvcCBvZmZzZXQ9IjAlIiBzdG9wLWNvbG9yPSIjZmY2YjZiIi8+PHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjYzkyYTJhIi8+PC9saW5lYXJHcmFkaWVudD48L2RlZnM+PHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTQiIGZpbGw9InVybCgjYmcpIi8+PHBhdGggZD0iTTMyIDhMNTIgMTZWMzFDNTIgNDQuMiA0My40IDUzLjYgMzIgNTdDMjAuNiA1My42IDEyIDQ0LjIgMTIgMzFWMTZMMzIgOFoiIGZpbGw9InVybCgjc2hpZWxkKSIvPjxjaXJjbGUgY3g9IjMyIiBjeT0iMzEiIHI9IjExIiBmaWxsPSJub25lIiBzdHJva2U9IiNmZmZmZmYiIHN0cm9rZS13aWR0aD0iNC4yIi8+PGxpbmUgeDE9IjI0LjUiIHkxPSIzOC41IiB4Mj0iMzkuNSIgeTI9IjIzLjUiIHN0cm9rZT0iI2ZmZmZmZiIgc3Ryb2tlLXdpZHRoPSI0LjIiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPjwvc3ZnPg==
 // @downloadURL  https://github.com/chouhsinyo/threads-report-block-pro/raw/main/threads-report-block-pro.user.js
@@ -21,7 +21,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '2.4.1';
+  const VERSION = '2.4.2';
   const META_STORAGE_KEY = 'trb_pro_meta_v3';
   const QUEUE_STORAGE_KEY = 'trb_pro_queue_v3';
   const DONE_BUCKET_PREFIX = 'trb_pro_done_b';
@@ -411,14 +411,18 @@
   const NON_HANDLE_EXT_RE =
     /\.(?:com|net|org|io|co|gov|edu|tw|jp|uk|de|cn|txt|csv|json|xml|pdf|png|jpe?g|gif|webp|mp4|mov|zip|html?|css|js|ts|py|md|log)$/i;
 
-  const NON_HANDLE_HEADING_WORDS = new Set([
-    'this', 'that', 'these', 'those', 'the', 'and', 'for', 'from', 'with', 'about',
+  // 僅用於「冒號標題（如 Note: 這是名單、List：待封鎖）」與「兩詞英文短語（如 hello, world）」判斷，
+  // 不影響空白分隔＋中文備註（如 "Spammer 洗版"、"test 洗版"）。
+  const HEADING_COLON_WORDS = new Set([
     'note', 'notes', 'list', 'todo', 'title', 'subject', 'reason', 'reasons',
     'account', 'accounts', 'user', 'users', 'handle', 'handles', 'profile', 'profiles',
     'link', 'links', 'url', 'urls', 'source', 'info', 'date', 'time', 'updated', 'update',
     'warning', 'error', 'status', 'detail', 'details', 'report', 'block', 'blocked',
-    'please', 'check', 'see', 'here', 'below', 'above', 'example', 'sample', 'test',
-    'hello', 'hi', 'hey', 'thanks', 'thank', 'sorry', 'yes', 'no', 'ok', 'okay',
+    'example', 'sample',
+  ]);
+
+  const ENGLISH_PHRASE_PAIR_WORDS = new Set([
+    'hello', 'hi', 'hey', 'thanks', 'thank', 'sorry', 'yes', 'no', 'ok', 'okay', 'please', 'world',
   ]);
 
   const CSV_HEADER_TOKENS = new Set([
@@ -440,23 +444,22 @@
 
     const cleanTail = String(tail || '').trim();
     const hasTrailingContent = cleanTail.length > 0;
+    const isColonSep = /[:：]/.test(sep);
 
     // 結尾只有冒號（例如 "Accounts:"、"Todo:"）屬於標題而非帳號
-    if (!hasTrailingContent && /[:：]/.test(sep)) return false;
+    if (!hasTrailingContent && isColonSep) return false;
 
     if (hasTrailingContent) {
       // 避免把 "2026/11/01" 或日期開頭誤判
       if (/^\d+$/.test(candidate) && /^\s*[/-]/.test(line.slice(candidate.length))) return false;
 
       if (!/[_.\d]/.test(candidate)) {
-        // 純英文字母開頭＋尾隨內容：
-        // 1) 若以英文標題詞開頭（Note: / List: / This / Accounts 等）或首字大寫（英文句首）→ 拒絕
         const lower = candidate.toLowerCase();
-        if (NON_HANDLE_HEADING_WORDS.has(lower)) return false;
-        if (candidate[0] !== lower[0]) return false;
-        // 2) 若尾隨內容只有 ASCII 英文（如 "hello world"、"handle,url,note"）→ 拒絕
-        //    但允許「純小寫英文帳號 + 中文/日文/韓文備註」（如 "spammer 洗版"、"troll：詐騙"）
+        // 1) 純 ASCII 尾隨文字（如 "This is spam"、"Accounts to block:"、"Note: check these"）→ 拒絕
         if (!NON_ASCII_NOTE_RE.test(cleanTail)) return false;
+        // 2) 冒號分隔＋標題標籤詞（如 "Note: 這是詐騙名單"、"List：待封鎖"）→ 拒絕；
+        //    但空白分隔＋中文備註（如 "Spammer 洗版"、"test 洗版"）或非標題詞冒號（如 "troll：惡意騷擾"）→ 接受！
+        if (isColonSep && HEADING_COLON_WORDS.has(lower)) return false;
       }
     }
 
@@ -488,7 +491,7 @@
     if (
       parts.length === 2 &&
       parts.every((p) => !/[_.\d]/.test(p)) &&
-      parts.some((p) => NON_HANDLE_HEADING_WORDS.has(p.toLowerCase()))
+      parts.some((p) => ENGLISH_PHRASE_PAIR_WORDS.has(p.toLowerCase()))
     ) {
       return null;
     }
@@ -496,10 +499,14 @@
     return parts.map((raw) => ({ raw, end: line.length, isUrl: false }));
   }
 
-  function parseList(text) {
-    if (typeof text !== 'string' || !text.trim()) return [];
+  function parseListWithStats(text) {
+    if (typeof text !== 'string' || !text.trim()) {
+      return { items: [], skippedLines: 0, skippedSamples: [] };
+    }
     const seen = new Set();
-    const out = [];
+    const items = [];
+    let skippedLines = 0;
+    const skippedSamples = [];
 
     for (const rawLine of text.split(/\r?\n/)) {
       const line = rawLine.trim();
@@ -532,16 +539,29 @@
         }
       }
 
+      let matchedValid = false;
       for (const item of matches) {
         const handle = normalizeHandle(item.raw);
-        if (!handle || seen.has(handle)) continue;
+        if (!handle) continue;
+        matchedValid = true;
+        if (seen.has(handle)) continue;
         seen.add(handle);
         const note = matches.length === 1 ? extractNoteAfterMatch(line, item.end, item.isUrl) : '';
-        out.push({ handle, note });
+        items.push({ handle, note });
+      }
+
+      // 忽略純裝飾分隔線（如 --- / ===），其餘無法解析的非空行計入略過行數以便匯入時主動提示
+      if (!matchedValid && !/^[-=_*#~\s]{2,}$/.test(line)) {
+        skippedLines += 1;
+        if (skippedSamples.length < 3) skippedSamples.push(line.slice(0, 40));
       }
     }
 
-    return out;
+    return { items, skippedLines, skippedSamples };
+  }
+
+  function parseList(text) {
+    return parseListWithStats(text).items;
   }
 
   function parseWhitelist(text) {
@@ -1289,6 +1309,7 @@
     scoreMenuCandidate,
     decideReportWizardAction,
     parseList,
+    parseListWithStats,
     parseWhitelist,
     isWhitelisted,
     defaultState,
@@ -2241,6 +2262,7 @@
   }
 
   // 先做廉價字串過濾、最後才呼叫 visible()，避免大量 Layout Thrashing
+  // M2 修復：當 scope 為整個 document / body 時，預設關閉 span,div 葉節點掃描，絕不在千篇貼文頁做全頁葉節點遍歷
   function findByTexts(
     candidates,
     {
@@ -2249,10 +2271,13 @@
       allowSubstring = false,
       preferLast = false,
       maxTop = Infinity,
-      allowLeafFallback = true,
+      allowLeafFallback = undefined,
     } = {}
   ) {
     const scope = root || document;
+    const isWholeDoc = scope === document || scope === document.body || scope === document.documentElement;
+    const canLeafFallback = allowLeafFallback !== undefined ? Boolean(allowLeafFallback) : !isWholeDoc;
+
     const hits = [];
     for (const el of scope.querySelectorAll(selector)) {
       if (hostEl.contains(el)) continue;
@@ -2269,9 +2294,9 @@
       return hits[0];
     }
 
-    if (!allowLeafFallback) return null;
+    if (!canLeafFallback) return null;
 
-    // 備援：葉節點文字精確匹配（僅限 dialog / menu 等小容器，避免在千篇貼文主頁掃描全頁 span/div）
+    // 備援：葉節點文字精確匹配（僅限 dialog / menu / portal 等局部小容器）
     const leafHits = [];
     for (const el of scope.querySelectorAll('span,div')) {
       if (hostEl.contains(el) || el.children.length !== 0) continue;
@@ -2284,6 +2309,50 @@
     }
     const leaf = leafHits.pop();
     return leaf ? leaf.closest('[role="button"],[role="menuitem"],button,[role="radio"],[tabindex]') || leaf : null;
+  }
+
+  // M2 修復：僅在已出現的 menu / dialog / 頂層 portal 浮層內尋找檢舉或封鎖選單項，
+  // 選單尚未出現時絕不掃描包含千篇貼文的 main 或全頁 span/div。
+  function findMenuActionItem(matchers) {
+    const menuScope = getTopMenu() || getTopDialog();
+    if (menuScope) {
+      return findByTexts(matchers, {
+        root: menuScope,
+        selector: '[role="menuitem"],[role="button"],button',
+        allowLeafFallback: true,
+      });
+    }
+
+    // 輕量快查：直接找 role="menuitem"（通常僅 0~8 個節點）
+    const directMenuItem = findByTexts(matchers, {
+      root: document,
+      selector: '[role="menuitem"]',
+      preferLast: true,
+      allowLeafFallback: false,
+    });
+    if (directMenuItem) return directMenuItem;
+
+    // 備援：只檢查掛在 document.body 末尾且「不包含 main」的獨立 Portal 浮層（防 Meta A/B 省略 role="menu"）
+    const main = getMainRoot();
+    const bodyChildren = document.body ? document.body.children : [];
+    let checkedPortals = 0;
+    for (let i = bodyChildren.length - 1; i >= 0 && checkedPortals < 6; i -= 1) {
+      const child = bodyChildren[i];
+      if (!child || child === hostEl || child === main) continue;
+      if (main && child.contains(main)) continue;
+      if (child.tagName === 'SCRIPT' || child.tagName === 'STYLE' || child.tagName === 'LINK') continue;
+      if (!child.textContent) continue;
+      checkedPortals += 1;
+      const hit = findByTexts(matchers, {
+        root: child,
+        selector: '[role="menuitem"],[role="button"],button',
+        preferLast: true,
+        allowLeafFallback: true,
+      });
+      if (hit) return hit;
+    }
+
+    return null;
   }
 
   // N1 修復：個人主頁頂部雙階段 O(1) 掃描：
@@ -2827,12 +2896,9 @@
     for (const { el, strategy } of candidates.slice(0, 3)) {
       smartClick(el);
       const foundItem = await waitFor(() => {
-        const menuScope = getTopMenu() || getTopDialog();
-        const scope = menuScope || document;
-        const preferLast = !menuScope;
         return (
-          findByTexts(getReportMenuMatchers(), { root: scope, selector: '[role="menuitem"],[role="button"],button', preferLast }) ||
-          findByTexts(getBlockActionMatchers(), { root: scope, selector: '[role="menuitem"],[role="button"],button', preferLast })
+          findMenuActionItem(getReportMenuMatchers()) ||
+          findMenuActionItem(getBlockActionMatchers())
         );
       }, 2400);
 
@@ -2892,12 +2958,7 @@
     const openRes = await openProfileMenu();
     if (openRes.alreadyBlocked) return { alreadyBlocked: true, blockedViaShortcut: false };
 
-    const menuScope = getTopMenu() || getTopDialog();
-    const reportMenuItem = findByTexts(getReportMenuMatchers(), {
-      root: menuScope || document,
-      selector: '[role="menuitem"],[role="button"],button',
-      preferLast: !menuScope,
-    });
+    const reportMenuItem = findMenuActionItem(getReportMenuMatchers());
     await clickStep('檢舉', reportMenuItem);
 
     const firstDialog = await waitFor(getTopDialog, 5000);
@@ -2999,12 +3060,7 @@
     const openRes = await openProfileMenu();
     if (openRes.alreadyBlocked) return { status: 'blocked', text: '已經封鎖過' };
 
-    const menuScope = getTopMenu() || getTopDialog();
-    const blockMenuItem = findByTexts(getBlockActionMatchers(), {
-      root: menuScope || document,
-      selector: '[role="menuitem"],[role="button"],button',
-      preferLast: !menuScope,
-    });
+    const blockMenuItem = findMenuActionItem(getBlockActionMatchers());
     await clickStep('封鎖（選單）', blockMenuItem);
 
     const confirmBtn = await waitFor(() => {
@@ -4009,9 +4065,15 @@
   };
 
   function importListText(text) {
-    const parsed = parseList(text);
+    const { items: parsed, skippedLines } = parseListWithStats(text);
+    const skipHint = skippedLines > 0 ? `、略過 ${skippedLines} 行非帳號` : '';
     if (!parsed.length) {
-      msg('沒有解析到任何有效帳號', 'warn');
+      msg(
+        skippedLines > 0
+          ? `沒有解析到任何有效帳號（略過 ${skippedLines} 行非帳號文字，若誤略過請在帳號前加 @）`
+          : '沒有解析到任何有效帳號',
+        'warn'
+      );
       return false;
     }
     let res;
@@ -4019,9 +4081,13 @@
       res = enqueueItems(s.queue, s.whitelist, parsed);
       return { ...s, queue: res.queue };
     });
-    addLog(`匯入名單：新增 ${res.added} 人（重複 ${res.skippedDup}、白名單 ${res.skippedWhitelist}）`, 'ok');
+    const detail = `新增 ${res.added} 人（重複 ${res.skippedDup}、白名單 ${res.skippedWhitelist}${skipHint}）`;
+    addLog(`匯入名單：${detail}`, skippedLines > 0 ? 'warn' : 'ok');
     render();
-    msg(`新增 ${res.added} 人（重複 ${res.skippedDup}、白名單 ${res.skippedWhitelist}）`, 'ok');
+    msg(
+      skippedLines > 0 ? `${detail}；若誤略過請加 @` : detail,
+      skippedLines > 0 && res.added === 0 ? 'warn' : 'ok'
+    );
     return true;
   }
 
@@ -4038,7 +4104,7 @@
   panel.querySelector('#trb-load').onclick = () => {
     const ta = panel.querySelector('#trb-list');
     let text = ta.value;
-    if (!parseList(text).length) {
+    if (!text.trim()) {
       text = prompt('把名單貼在這裡（一行一個，或全部擠在一行也可以）：') || '';
     }
     if (importListText(text)) ta.value = '';

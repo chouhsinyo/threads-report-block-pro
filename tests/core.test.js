@@ -773,6 +773,33 @@ test('N2/N4: mergeDoneBucket merges concurrent same-bucket writes from different
   assert.equal(merged.user_old, undefined); // explicitly deleted entry removed
 });
 
+test('M1: parseListWithStats accepts capitalized/common-word handles with Chinese notes and counts skipped non-account lines', () => {
+  const input = [
+    'Spammer 洗版',
+    'test 洗版',
+    'Alice 詐騙假帳號',
+    'troll：惡意騷擾',
+    'Note: 這是詐騙名單',
+    'List：待封鎖清單',
+    'This is spam',
+    'Accounts to block:',
+    '---',
+    'handle,url,note,status,detail,processed_at',
+  ].join('\n');
+
+  const res = core.parseListWithStats(input);
+  assert.deepEqual(res.items, [
+    { handle: 'spammer', note: '洗版' },
+    { handle: 'test', note: '洗版' },
+    { handle: 'alice', note: '詐騙假帳號' },
+    { handle: 'troll', note: '惡意騷擾' },
+  ]);
+  // 5 skipped lines (Note:, List：, This is spam, Accounts to block:, CSV header); "---" divider is ignored
+  assert.equal(res.skippedLines, 5);
+  assert.deepEqual(res.skippedSamples, ['Note: 這是詐騙名單', 'List：待封鎖清單', 'This is spam']);
+});
+
+
 
 
 

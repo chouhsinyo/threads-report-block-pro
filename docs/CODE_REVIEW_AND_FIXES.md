@@ -1,4 +1,4 @@
-# 程式碼審查報告與修正紀錄 / Code Review Report & Fix Log (`v2.4.1`)
+# 程式碼審查報告與修正紀錄 / Code Review Report & Fix Log (`v2.4.2`)
 
 **繁體中文** · [English](#english)
 
@@ -6,6 +6,17 @@
 
 <a id="繁體中文"></a>
 ## 繁體中文
+
+### 第五輪細節修正（`v2.4.2`，基準：`v2.4.1` / `304c796`）
+
+全數解決上一輪剩餘的 **2 項 Medium** 問題（M1、M2）：
+
+| # | 嚴重度 | 問題描述 | `v2.4.2` 修正內容 |
+|---|---|---|---|
+| **M1** | **Medium** | `Spammer 洗版`、`test 洗版`（首字大寫或常用字＋中文備註）仍被靜默丟掉，且匯入時無「略過 N 行」提示。 | 精準區分「純 ASCII 英文句子／冒號標題（如 `Note: 這是名單`）」與「空白分隔＋中文備註（如 `Spammer 洗版`、`test 洗版`）」；新增 `parseListWithStats()`，匯入時若有任何非帳號行被略過，於狀態列與日誌主動顯示 `略過 N 行非帳號（若誤略過請加 @）`。 |
+| **M2** | **Medium** | 選單尚未出現時，`openProfileMenu()` 退回對整個 `document` 呼叫 `findByTexts()`，每次觸發仍會整頁掃描 `span,div` 葉節點。 | `findByTexts()` 預設禁止對整個 `document`/`body` 執行全頁葉節點掃描；新增 `findMenuActionItem()` 僅檢查已開啟的 `menu`/`dialog`、`[role="menuitem"]` 與掛載在 `body` 末尾且不包含 `main` 的獨立 Portal 浮層，選單未出現時完全不碰千篇貼文主樹（< 0.2ms）。 |
+
+---
 
 ### 第四輪回歸與邊界條件審查（`v2.4.1`，基準：`v2.4.0` / `174eb0e`）
 
@@ -92,6 +103,17 @@
 
 <a id="english"></a>
 ## English
+
+### Round 5 Polish (`v2.4.2`, Audited Baseline: `v2.4.1` / `304c796`)
+
+Resolved both remaining **Medium** items (M1 & M2):
+
+| # | Severity | Issue | `v2.4.2` Fix Applied |
+|---|---|---|---|
+| **M1** | **Medium** | Capitalized or common-word handles with Chinese notes (`Spammer 洗版`, `test 洗版`) were silently dropped with no skipped-line feedback on import. | Narrowed heading rejection to colon-delimited labels (`Note: ...`, `List：...`) while accepting space-separated bare handles with non-ASCII notes (`Spammer 洗版`, `test 洗版`); added `parseListWithStats()` and surfaced explicit skipped-line counts during import. |
+| **M2** | **Medium** | While waiting for the profile menu to appear, `openProfileMenu()` fell back to whole-document `findByTexts()` leaf scans (`span,div`) across 1,000+ posts. | Disabled whole-document leaf fallbacks by default in `findByTexts()` and added `findMenuActionItem()` scoped strictly to active `menu`/`dialog`, `[role="menuitem"]`, and independent `body` portal overlays outside `main` (< 0.2ms per probe). |
+
+---
 
 ### Round 4 Edge-Case & Concurrency Hardening (`v2.4.1`, Audited Baseline: `v2.4.0` / `174eb0e`)
 
