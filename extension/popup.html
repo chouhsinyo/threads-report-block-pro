@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <title>Threads 檢舉＋封鎖小幫手 Pro</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      width: 300px;
+      background: #14161a;
+      color: #f1f3f5;
+      font: 12.5px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans TC", system-ui, sans-serif;
+      padding: 12px;
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid rgba(255,255,255,0.09);
+      margin-bottom: 10px;
+    }
+    .header img { width: 28px; height: 28px; border-radius: 6px; }
+    .title { font-weight: 700; font-size: 13.5px; }
+    .sub { font-size: 11px; color: #868e96; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+      margin-bottom: 10px;
+    }
+    .stat {
+      background: #20232a;
+      border: 1px solid rgba(255,255,255,0.07);
+      border-radius: 8px;
+      padding: 7px 6px;
+      text-align: center;
+    }
+    .stat-num { font-size: 16px; font-weight: 700; color: #fff; }
+    .stat-lbl { font-size: 10.5px; color: #adb5bd; }
+    .ok { color: #8ce99a; }
+    .warn { color: #ffd43b; }
+    .btn {
+      width: 100%;
+      padding: 8px 10px;
+      border-radius: 8px;
+      border: 1px solid rgba(255,255,255,0.12);
+      background: #2c2f36;
+      color: #fff;
+      font: inherit;
+      font-weight: 600;
+      cursor: pointer;
+      margin-bottom: 6px;
+    }
+    .btn:hover { background: #383c45; }
+    .btn-primary {
+      background: linear-gradient(135deg, #e03131, #c92a2a);
+      border-color: #ff6b6b;
+    }
+    .btn-primary:hover { filter: brightness(1.08); }
+    .hint {
+      font-size: 11px;
+      color: #868e96;
+      line-height: 1.45;
+      margin-top: 4px;
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <img src="icons/icon48.png" alt="icon">
+    <div>
+      <div class="title">Threads 檢舉＋封鎖小幫手 Pro</div>
+      <div class="sub" id="ver">v2.0.0 · 本機運作不傳送資料</div>
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="stat">
+      <div class="stat-num" id="s-pending">0</div>
+      <div class="stat-lbl">待處理</div>
+    </div>
+    <div class="stat">
+      <div class="stat-num ok" id="s-done">0</div>
+      <div class="stat-lbl">已完成</div>
+    </div>
+    <div class="stat">
+      <div class="stat-num" id="s-rate">--</div>
+      <div class="stat-lbl">成功率</div>
+    </div>
+  </div>
+
+  <button class="btn btn-primary" id="btn-toggle">切換／展開 Threads 浮動面板</button>
+  <button class="btn" id="btn-open">開啟 Threads 網頁版</button>
+  <div class="hint" id="status-hint">在 Threads 任一頁面右下角即可看到浮動工作台；所有佇列、白名單與紀錄僅儲存在本機瀏覽器。</div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

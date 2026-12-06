@@ -1,5 +1,7 @@
 'use strict';
 
+const fs = require('node:fs');
+const path = require('node:path');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const core = require('../threads-report-block-pro.user.js');
@@ -11,6 +13,14 @@ test('escapeHtml escapes all XSS-sensitive characters', () => {
   );
   assert.equal(core.escapeHtml(null), '');
   assert.equal(core.escapeHtml(undefined), '');
+});
+
+test('normalizeUiText strips zero-width chars, extra whitespace, and trailing punctuation', () => {
+  assert.equal(
+    core.normalizeUiText('  該帳號發佈的\u200B內容不應該顯示在  Threads 上。  '),
+    '該帳號發佈的內容不應該顯示在 Threads 上'
+  );
+  assert.equal(core.normalizeUiText('Submit report!'), 'Submit report');
 });
 
 test('normalizeHandle lowercases, strips @ and trailing dots, rejects invalid handles', () => {
@@ -44,6 +54,88 @@ test('parseList handles URLs, @handles, bare handles, case-insensitive dedup, an
     { handle: 'charlie2', note: '' },
     { handle: 'dave_plain', note: '裸帳號備註' },
   ]);
+});
+
+test('inferReasonFromNote matches Chinese and English keywords and falls back safely', () => {
+  assert.equal(core.inferReasonFromNote('假投資詐騙連結', 'age'), 'scam');
+  assert.equal(core.inferReasonFromNote('一直洗版垃圾廣告', 'age'), 'spam');
+  assert.equal(core.inferReasonFromNote('網軍機器人分身', 'age'), 'bot');
+  assert.equal(core.inferReasonFromNote('惡意人身攻擊霸凌', 'age'), 'bullying');
+  assert.equal(core.inferReasonFromNote('仇恨歧視言論', 'age'), 'hate');
+  assert.equal(core.inferReasonFromNote('疑似未成年小孩', 'scam'), 'age');
+  assert.equal(core.inferReasonFromNote('普通備註無關鍵字', 'spam'), 'spam');
+});
+
+test('decideReportWizardAction handles multi-step, A/B skipped steps, i18n, block shortcut, and rate limit', () => {
+  // 1. Rate limit takes highest priority
+  assert.equal(
+    core.decideReportWizardAction({ dialogText: '請稍後再試，我們限制了你在 Threads 上的操作頻率', buttons: ['好'] }, 'spam').action,
+    'rate_limit'
+  );
+
+  // 2. First page with Report profile (zh-TW)
+  const step1 = core.decideReportWizardAction(
+    { dialogText: '檢舉', buttons: ['檢舉貼文', '檢舉個人檔案'] },
+    'spam'
+  );
+  assert.equal(step1.action, 'click');
+  assert.equal(step1.targetText, '檢舉個人檔案');
+
+  // 3. Second page -> shouldn't be on Threads (English with trailing period)
+  const step2 = core.decideReportWizardAction(
+    {
+      dialogText: 'Why are you reporting this account?',
+      buttons: ["It's posting content that shouldn't be on Threads.", 'It may be under the minimum age'],
+    },
+    'scam'
+  );
+  assert.equal(step2.action, 'click');
+  assert.equal(step2.targetText, "It's posting content that shouldn't be on Threads.");
+
+  // 4. Direct age reason on same page (zh-CN fuzzy match)
+  const ageStep = core.decideReportWizardAction(
+    {
+      dialogText: '举报个人主页',
+      buttons: ['该账户发布的内容不应该显示在 Threads 上', '可能未满最低年龄限制'],
+    },
+    'age'
+  );
+  assert.equal(ageStep.action, 'click');
+  assert.equal(ageStep.targetText, '可能未满最低年龄限制');
+
+  // 5. Age info page -> submit button "檢舉"
+  const ageSubmit = core.decideReportWizardAction(
+    { dialogText: '關於檢舉未滿最低年齡限制的用戶 說明文字', buttons: ['檢舉', '取消'] },
+    'age'
+  );
+  assert.equal(ageSubmit.action, 'click');
+  assert.equal(ageSubmit.targetText, '檢舉');
+
+  // 6. Guidelines confirmation page -> Submit report
+  const guidelineSubmit = core.decideReportWizardAction(
+    { dialogText: '社群守則說明', buttons: ['提交檢舉'] },
+    'hate'
+  );
+  assert.equal(guidelineSubmit.action, 'click');
+  assert.equal(guidelineSubmit.targetText, '提交檢舉');
+
+  // 7. Success page WITH direct block shortcut
+  const successBlock = core.decideReportWizardAction(
+    { dialogText: '謝謝你的意見回饋', buttons: ['封鎖 @spammer', '完成'] },
+    'spam',
+    { wantBlockShortcut: true }
+  );
+  assert.equal(successBlock.action, 'click_block_shortcut');
+  assert.equal(successBlock.targetText, '封鎖 @spammer');
+
+  // 8. Success page WITHOUT block shortcut
+  const successDone = core.decideReportWizardAction(
+    { dialogText: 'Thanks for reporting this profile', buttons: ['Done'] },
+    'age',
+    { wantBlockShortcut: true }
+  );
+  assert.equal(successDone.action, 'success');
+  assert.equal(successDone.targetText, 'Done');
 });
 
 test('parseWhitelist and isWhitelisted normalize case and separators', () => {
@@ -83,21 +175,18 @@ test('pickNextHandle cycles correctly, respects whitelist, and handles single-re
   const done = { b: { status: 'done', text: '已封鎖', at: 1 } };
   const wl = ['c'];
 
-  // When currently on 'a' and 'a' is the only remaining todo item
   assert.deepEqual(core.pickNextHandle(queue, done, wl, 'A'), {
     handle: null,
     remainingCount: 1,
     isCurrentOnly: true,
   });
 
-  // When currently elsewhere, picks 'a'
   assert.deepEqual(core.pickNextHandle(queue, done, wl, 'other'), {
     handle: 'a',
     remainingCount: 1,
     isCurrentOnly: false,
   });
 
-  // When multiple remain, cycles after current handle
   const picked = core.pickNextHandle(queue, {}, [], 'b');
   assert.equal(picked.handle, 'c');
   assert.equal(picked.remainingCount, 3);
@@ -159,27 +248,28 @@ test('mergeState combines multi-tab updates without losing done entries or queue
   });
 
   const merged = core.mergeState(tabA, tabB);
-  assert.deepEqual(
-    merged.queue.map((q) => q.handle).sort(),
-    ['a', 'b', 'c']
-  );
+  assert.deepEqual(merged.queue.map((q) => q.handle).sort(), ['a', 'b', 'c']);
   assert.equal(merged.queue.find((q) => q.handle === 'b').note, 'from A');
-  assert.equal(merged.done.a.status, 'done'); // newer timestamp wins
-  assert.equal(merged.done.c.status, 'done'); // preserved from remote tab
+  assert.equal(merged.done.a.status, 'done');
+  assert.equal(merged.done.c.status, 'done');
   assert.deepEqual(merged.whitelist.sort(), ['friend', 'me']);
   assert.equal(merged.lastAction, 300);
 });
 
-test('retryFailed only clears failed entries and preserves completed/skipped ones', () => {
+test('retryFailed clears only failed entries and computeSuccessRate calculates accuracy correctly', () => {
   const done = {
     a: { status: 'done', text: '已封鎖', at: 1 },
-    b: { status: 'failed', text: '失敗：timeout', at: 2 },
-    c: { status: 'skipped', text: '已略過', at: 3 },
-    d: '自動失敗：舊格式失敗',
+    b: { status: 'blocked', text: '已經封鎖過', at: 2 },
+    c: { status: 'failed', text: '失敗：timeout', at: 3 },
+    d: { status: 'skipped', text: '已略過', at: 4 },
+    e: '自動失敗：舊格式失敗',
   };
+  const sr = core.computeSuccessRate(done);
+  assert.deepEqual(sr, { ok: 2, fail: 2, attempts: 4, ratePct: 50 });
+
   const res = core.retryFailed(done);
   assert.equal(res.retried, 2);
-  assert.deepEqual(Object.keys(res.done).sort(), ['a', 'c']);
+  assert.deepEqual(Object.keys(res.done).sort(), ['a', 'b', 'd']);
 });
 
 test('computeStats accurately tallies all statuses and excludes whitelisted handles', () => {
@@ -210,6 +300,7 @@ test('computeStats accurately tallies all statuses and excludes whitelisted hand
   assert.equal(stats.failed, 1);
   assert.equal(stats.whitelistedInQueue, 1);
   assert.equal(stats.processedInQueue, 5);
+  assert.equal(stats.successRatePct, 67);
 });
 
 test('computeNextCooldownMs enforces minimum safety floor and jitter range', () => {
@@ -246,17 +337,16 @@ test('exportRemainingText outputs only non-done, non-whitelisted accounts', () =
   assert.equal(text, 'https://www.threads.com/@a spam');
 });
 
-test('i18n reason resolution and multilingual text matching', () => {
-  assert.equal(core.resolveReason('scam').id, 'scam');
-  assert.equal(core.resolveReason('詐騙或詐欺').id, 'scam');
-  assert.equal(core.resolveReason('Scam or fraud').id, 'scam');
-  assert.equal(core.resolveReason('unknown').id, 'age');
-
-  assert.equal(core.matchTextAgainst('Report', core.UI_TEXT.report), true);
-  assert.equal(core.matchTextAgainst('举报', core.UI_TEXT.report), true);
-  assert.equal(core.matchTextAgainst('檢舉', core.UI_TEXT.report), true);
-  assert.equal(core.matchTextAgainst('Unblock', core.UI_TEXT.unblock), true);
-  assert.equal(core.UI_TEXT.followersPattern.test('1,234 followers'), true);
-  assert.equal(core.UI_TEXT.followersPattern.test('88 位粉絲'), true);
-  assert.equal(core.UI_TEXT.followersPattern.test('12 位粉丝'), true);
+test('extension/manifest.json is valid MV3, minimal permissions, and version-synced', () => {
+  const root = path.resolve(__dirname, '..');
+  const manifest = JSON.parse(fs.readFileSync(path.join(root, 'extension', 'manifest.json'), 'utf8'));
+  assert.equal(manifest.manifest_version, 3);
+  assert.equal(manifest.version, core.VERSION);
+  assert.deepEqual(manifest.permissions, ['storage']);
+  for (const iconPath of Object.values(manifest.icons)) {
+    assert.equal(fs.existsSync(path.join(root, 'extension', iconPath)), true, `Missing icon ${iconPath}`);
+  }
+  assert.equal(fs.existsSync(path.join(root, 'extension', 'content.js')), true);
+  assert.equal(fs.existsSync(path.join(root, 'extension', 'popup.html')), true);
+  assert.equal(fs.existsSync(path.join(root, 'extension', 'popup.js')), true);
 });
