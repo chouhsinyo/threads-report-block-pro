@@ -468,3 +468,66 @@ test('extension/manifest.json is valid MV3, minimal permissions, background work
   assert.equal(fs.existsSync(path.join(root, 'extension', 'popup.js')), true);
   assert.equal(fs.existsSync(path.join(root, 'extension', 'background.js')), true);
 });
+
+test('parseBackupJson preserves queue and done when importing whitelist-only backup', () => {
+  const current = core.migrateState({
+    queue: [
+      { handle: 'spam1', note: 'ad', addedAt: 100 },
+      { handle: 'spam2', note: 'bot', addedAt: 200 },
+    ],
+    done: { spam1: { status: 'done', text: '已封鎖', at: 300 } },
+    whitelist: ['old_friend'],
+    auto: true,
+    updatedAt: 500,
+  });
+
+  const imported = core.parseBackupJson(JSON.stringify({ whitelist: ['@new_friend'] }), current);
+  assert.equal(imported.queue.length, 2);
+  assert.deepEqual(imported.queue.map((q) => q.handle), ['spam1', 'spam2']);
+  assert.equal(imported.done.spam1.status, 'done');
+  assert.deepEqual(imported.whitelist, ['new_friend']);
+  assert.equal(imported.auto, false);
+  assert.equal(imported.autoLock, null);
+});
+
+test('cross-tab autoLock prevents concurrent multi-tab execution and supports TTL expiry', () => {
+  const t0 = 100000;
+  const first = core.tryAcquireTabLock(null, 'tab_A', '@target1', t0, 90000);
+  assert.equal(first.acquired, true);
+  assert.equal(first.lock.tabId, 'tab_A');
+  assert.equal(first.lock.handle, 'target1');
+
+  // Another tab cannot acquire while lock is active
+  assert.equal(core.isTabLockHeldByOther(first.lock, 'tab_B', t0 + 10000), true);
+  const blocked = core.tryAcquireTabLock(first.lock, 'tab_B', '@target2', t0 + 10000, 90000);
+  assert.equal(blocked.acquired, false);
+  assert.equal(blocked.lock.tabId, 'tab_A');
+
+  // Same tab can renew its own lock
+  assert.equal(core.isTabLockHeldByOther(first.lock, 'tab_A', t0 + 10000), false);
+  const renewed = core.tryAcquireTabLock(first.lock, 'tab_A', '@target1', t0 + 10000, 90000);
+  assert.equal(renewed.acquired, true);
+
+  // Another tab can take over after TTL expires
+  assert.equal(core.isTabLockHeldByOther(first.lock, 'tab_B', t0 + 95000), false);
+  const takeover = core.tryAcquireTabLock(first.lock, 'tab_B', '@target2', t0 + 95000, 90000);
+  assert.equal(takeover.acquired, true);
+  assert.equal(takeover.lock.tabId, 'tab_B');
+});
+
+test('shouldApplyRemoteState ignores own write echoes and older remote snapshots', () => {
+  const local = core.migrateState({ updatedAt: 2000, auto: true, lastWriterTabId: 'tab_A' });
+
+  // Self echo (even if newer or same timestamp) is ignored
+  const selfEcho = core.migrateState({ updatedAt: 2000, auto: false, lastWriterTabId: 'tab_A' });
+  assert.equal(core.shouldApplyRemoteState(local, selfEcho, 'tab_A'), false);
+
+  // Stale older snapshot from another tab is ignored even when remote.auto === false
+  const olderRemote = core.migrateState({ updatedAt: 1500, auto: false, lastWriterTabId: 'tab_B' });
+  assert.equal(core.shouldApplyRemoteState(local, olderRemote, 'tab_A'), false);
+
+  // Strictly newer snapshot from another tab is applied
+  const newerRemote = core.migrateState({ updatedAt: 2500, auto: false, lastWriterTabId: 'tab_B' });
+  assert.equal(core.shouldApplyRemoteState(local, newerRemote, 'tab_A'), true);
+});
+

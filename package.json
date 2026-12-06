@@ -5,6 +5,7 @@
   "description": "Threads 檢舉＋封鎖小幫手 Pro — Chrome/Edge MV3 Extension & Tampermonkey Userscript",
   "scripts": {
     "build:ext": "node scripts/build-extension.js",
+    "check:sync": "node scripts/build-extension.js --check",
     "lint": "node --check threads-report-block-pro.user.js && node --check extension/content.js && node --check extension/popup.js && node --check extension/background.js && node --check tests/core.test.js",
     "test": "node --test tests/*.test.js",
     "check": "npm run build:ext && npm run lint && npm test"
