@@ -1,13 +1,43 @@
 'use strict';
 
-const STORAGE_KEY = 'trb_pro_state_v2';
+const META_STORAGE_KEY = 'trb_pro_meta_v3';
+const LEGACY_STORAGE_KEY = 'trb_pro_state_v2';
 const POPUP_WRITER_ID = 'popup';
+
+function pickActiveStorage(items) {
+  if (items && items[META_STORAGE_KEY] && typeof items[META_STORAGE_KEY] === 'object') {
+    return { key: META_STORAGE_KEY, state: items[META_STORAGE_KEY] };
+  }
+  if (items && items[LEGACY_STORAGE_KEY] && typeof items[LEGACY_STORAGE_KEY] === 'object') {
+    return { key: LEGACY_STORAGE_KEY, state: items[LEGACY_STORAGE_KEY] };
+  }
+  return { key: META_STORAGE_KEY, state: null };
+}
 
 function summarizeState(state, now = Date.now()) {
   if (!state || typeof state !== 'object') {
     return { pending: 0, done: 0, fail: 0, rate: '--', auto: false, enabled: true, activeHandle: '' };
   }
   const enabled = typeof state.enabled === 'boolean' ? state.enabled : true;
+  const lock = state.autoLock;
+  const activeHandle =
+    lock && typeof lock === 'object' && Number(lock.expiresAt) > now && typeof lock.handle === 'string'
+      ? lock.handle
+      : '';
+
+  // v3 輕量 meta 直接內含 statsCache（不需反序列化 10,000 筆 queue/done）
+  if (state.statsCache && typeof state.statsCache === 'object' && !Array.isArray(state.queue)) {
+    return {
+      pending: Number(state.statsCache.pending) || 0,
+      done: Number(state.statsCache.done) || 0,
+      fail: Number(state.statsCache.fail) || 0,
+      rate: typeof state.statsCache.rate === 'string' ? state.statsCache.rate : '--',
+      auto: Boolean(state.auto && enabled),
+      enabled,
+      activeHandle,
+    };
+  }
+
   const queue = Array.isArray(state.queue) ? state.queue : [];
   const doneMap = state.done && typeof state.done === 'object' ? state.done : {};
   const wl = new Set(Array.isArray(state.whitelist) ? state.whitelist.map((h) => String(h).toLowerCase()) : []);
@@ -26,12 +56,6 @@ function summarizeState(state, now = Date.now()) {
     if (status === 'done' || status === 'blocked') ok += 1;
     else if (status === 'failed') fail += 1;
   }
-
-  const lock = state.autoLock;
-  const activeHandle =
-    lock && typeof lock === 'object' && Number(lock.expiresAt) > now && typeof lock.handle === 'string'
-      ? lock.handle
-      : '';
 
   const attempts = ok + fail;
   return {
@@ -108,14 +132,17 @@ if (typeof document !== 'undefined') {
     const verEl = document.getElementById('ver');
     if (verEl) verEl.textContent = `v${manifest.version} · 本機運作不傳送資料`;
 
-    chrome.storage.local.get([STORAGE_KEY], (items) => {
-      renderPopupState(items?.[STORAGE_KEY]);
+    chrome.storage.local.get([META_STORAGE_KEY, LEGACY_STORAGE_KEY], (items) => {
+      renderPopupState(pickActiveStorage(items).state);
     });
 
     if (chrome.storage.onChanged) {
       chrome.storage.onChanged.addListener((changes, areaName) => {
-        if (areaName === 'local' && changes[STORAGE_KEY]) {
-          renderPopupState(changes[STORAGE_KEY].newValue);
+        if (areaName !== 'local') return;
+        if (changes[META_STORAGE_KEY]) {
+          renderPopupState(changes[META_STORAGE_KEY].newValue);
+        } else if (changes[LEGACY_STORAGE_KEY]) {
+          renderPopupState(changes[LEGACY_STORAGE_KEY].newValue);
         }
       });
     }
@@ -123,14 +150,15 @@ if (typeof document !== 'undefined') {
     document.getElementById('toggle-enabled').addEventListener('change', (e) => {
       const enabled = Boolean(e.target.checked);
       const hint = document.getElementById('status-hint');
-      chrome.storage.local.get([STORAGE_KEY], (items) => {
-        const cur = items?.[STORAGE_KEY] || {};
+      chrome.storage.local.get([META_STORAGE_KEY, LEGACY_STORAGE_KEY], (items) => {
+        const picked = pickActiveStorage(items);
+        const cur = picked.state || {};
         const next = buildPopupStatePatch(cur, {
           enabled,
           auto: enabled ? Boolean(cur.auto) : false,
           autoLock: enabled ? cur.autoLock || null : null,
         });
-        chrome.storage.local.set({ [STORAGE_KEY]: next }, () => {
+        chrome.storage.local.set({ [picked.key]: next }, () => {
           if (chrome.runtime && chrome.runtime.lastError) {
             hint.textContent = `⚠ 狀態寫入失敗：${chrome.runtime.lastError.message}`;
             return;
@@ -145,13 +173,14 @@ if (typeof document !== 'undefined') {
 
     document.getElementById('btn-stop-auto').addEventListener('click', () => {
       const hint = document.getElementById('status-hint');
-      chrome.storage.local.get([STORAGE_KEY], (items) => {
-        const cur = items?.[STORAGE_KEY] || {};
+      chrome.storage.local.get([META_STORAGE_KEY, LEGACY_STORAGE_KEY], (items) => {
+        const picked = pickActiveStorage(items);
+        const cur = picked.state || {};
         const next = buildPopupStatePatch(cur, {
           auto: false,
           autoLock: null,
         });
-        chrome.storage.local.set({ [STORAGE_KEY]: next }, () => {
+        chrome.storage.local.set({ [picked.key]: next }, () => {
           if (chrome.runtime && chrome.runtime.lastError) {
             hint.textContent = `⚠ 停止寫入失敗：${chrome.runtime.lastError.message}`;
             return;
@@ -189,7 +218,10 @@ if (typeof document !== 'undefined') {
 
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
+    META_STORAGE_KEY,
+    LEGACY_STORAGE_KEY,
     POPUP_WRITER_ID,
+    pickActiveStorage,
     summarizeState,
     buildPopupStatePatch,
   };

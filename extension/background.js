@@ -1,17 +1,31 @@
 'use strict';
 
-const STORAGE_KEY = 'trb_pro_state_v2';
+const META_STORAGE_KEY = 'trb_pro_meta_v3';
+const LEGACY_STORAGE_KEY = 'trb_pro_state_v2';
 const BG_PORT_NAME = 'trb-bg-keepalive';
 const TICK_INTERVAL_MS = 400;
+const NAV_PROTECT_GRACE_MS = 8000;
 
 const activePorts = new Map(); // port -> { tabId }
+const protectedTabs = new Set(); // 目前設定為 autoDiscardable: false 的 tabId
+const restoreTimers = new Map(); // tabId -> timeoutId（跳頁過渡期防丟棄緩衝）
 let tickTimer = null;
+let isAutoActive = false;
+
+function getEffectiveState(items) {
+  return items?.[META_STORAGE_KEY] || items?.[LEGACY_STORAGE_KEY] || null;
+}
 
 function syncBadge(state) {
-  if (!chrome.action || !chrome.action.setBadgeText) return;
   const enabled = state && typeof state.enabled === 'boolean' ? state.enabled : true;
   const auto = Boolean(state && state.auto && enabled);
+  isAutoActive = auto;
 
+  if (!auto) {
+    releaseAllIdleProtectedTabs();
+  }
+
+  if (!chrome.action || !chrome.action.setBadgeText) return;
   if (!enabled) {
     chrome.action.setBadgeText({ text: 'OFF' });
     chrome.action.setBadgeBackgroundColor({ color: '#495057' });
@@ -33,6 +47,49 @@ function setTabAutoDiscardable(tabId, discardable) {
       void chrome.runtime.lastError;
     });
   } catch {}
+}
+
+function protectTabFromDiscard(tabId) {
+  if (!Number.isInteger(tabId)) return;
+  const pending = restoreTimers.get(tabId);
+  if (pending !== undefined) {
+    clearTimeout(pending);
+    restoreTimers.delete(tabId);
+  }
+  if (!protectedTabs.has(tabId)) {
+    protectedTabs.add(tabId);
+    setTabAutoDiscardable(tabId, false);
+  }
+}
+
+function scheduleRestoreTabDiscardable(tabId, immediate = false) {
+  if (!Number.isInteger(tabId)) return;
+  const pending = restoreTimers.get(tabId);
+  if (pending !== undefined) {
+    clearTimeout(pending);
+    restoreTimers.delete(tabId);
+  }
+  const restoreNow = () => {
+    restoreTimers.delete(tabId);
+    if (hasOtherPortForTab(tabId, null)) return;
+    if (protectedTabs.delete(tabId)) {
+      setTabAutoDiscardable(tabId, true);
+    }
+  };
+  if (immediate || !isAutoActive) {
+    restoreNow();
+  } else {
+    // 自動模式跳轉到下一個 /@handle 的過渡期內維持不可丟棄，避免被 Chrome 記憶體節省模式中斷
+    restoreTimers.set(tabId, setTimeout(restoreNow, NAV_PROTECT_GRACE_MS));
+  }
+}
+
+function releaseAllIdleProtectedTabs() {
+  for (const tabId of [...protectedTabs]) {
+    if (!hasOtherPortForTab(tabId, null)) {
+      scheduleRestoreTabDiscardable(tabId, true);
+    }
+  }
 }
 
 function hasOtherPortForTab(tabId, excludePort) {
@@ -64,7 +121,7 @@ function ensureTickPump() {
       } catch {
         activePorts.delete(port);
         if (info.tabId != null && !hasOtherPortForTab(info.tabId, port)) {
-          setTabAutoDiscardable(info.tabId, true);
+          scheduleRestoreTabDiscardable(info.tabId, false);
         }
       }
     }
@@ -76,11 +133,12 @@ chrome.runtime.onConnect.addListener((port) => {
   if (!port || port.name !== BG_PORT_NAME) return;
   const tabId = port.sender?.tab?.id ?? null;
   activePorts.set(port, { tabId });
-  if (tabId != null) setTabAutoDiscardable(tabId, false);
+  if (tabId != null) protectTabFromDiscard(tabId);
   ensureTickPump();
 
   port.onMessage.addListener((msg) => {
     if (msg && msg.type === 'TRB_KEEPALIVE_PING') {
+      if (tabId != null) protectTabFromDiscard(tabId);
       ensureTickPump();
     }
   });
@@ -88,16 +146,27 @@ chrome.runtime.onConnect.addListener((port) => {
   port.onDisconnect.addListener(() => {
     activePorts.delete(port);
     if (tabId != null && !hasOtherPortForTab(tabId, port)) {
-      setTabAutoDiscardable(tabId, true);
+      scheduleRestoreTabDiscardable(tabId, false);
     }
     stopTickPumpIfIdle();
   });
 });
 
+if (chrome.tabs && chrome.tabs.onRemoved) {
+  chrome.tabs.onRemoved.addListener((tabId) => {
+    const pending = restoreTimers.get(tabId);
+    if (pending !== undefined) {
+      clearTimeout(pending);
+      restoreTimers.delete(tabId);
+    }
+    protectedTabs.delete(tabId);
+  });
+}
+
 function refreshFromStorage() {
-  chrome.storage.local.get([STORAGE_KEY], (items) => {
+  chrome.storage.local.get([META_STORAGE_KEY, LEGACY_STORAGE_KEY], (items) => {
     if (chrome.runtime && chrome.runtime.lastError) return;
-    syncBadge(items?.[STORAGE_KEY]);
+    syncBadge(getEffectiveState(items));
   });
 }
 
@@ -105,6 +174,10 @@ chrome.runtime.onInstalled.addListener(refreshFromStorage);
 chrome.runtime.onStartup.addListener(refreshFromStorage);
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
-  if (areaName !== 'local' || !changes[STORAGE_KEY]) return;
-  syncBadge(changes[STORAGE_KEY].newValue);
+  if (areaName !== 'local') return;
+  if (changes[META_STORAGE_KEY]) {
+    syncBadge(changes[META_STORAGE_KEY].newValue);
+  } else if (changes[LEGACY_STORAGE_KEY]) {
+    syncBadge(changes[LEGACY_STORAGE_KEY].newValue);
+  }
 });

@@ -605,4 +605,125 @@ test('followActionPattern recognizes private-account requested follow labels acr
   assert.equal(core.UI_TEXT.followActionPattern.test('解除封鎖'), false);
 });
 
+test('parseList never misinterprets English sentences, headings, CSV headers, domains, or filenames as handles', () => {
+  const input = [
+    'This is spam',
+    'Accounts to block:',
+    'Accounts:',
+    'Note: check these bots',
+    'List of scam accounts',
+    'handle,url,note,status,detail,processed_at',
+    'example.com is a phishing site',
+    'list.csv',
+    'v2.4.0 release notes',
+    '2026.11.01 log entry',
+    '2026-11-01 log entry',
+    '---',
+    '@this 明確帶 @ 的真實帳號仍會保留',
+    'https://www.threads.com/@accounts 明確網址仍會保留',
+    'bot_999 含底線或數字的裸帳號仍保留備註',
+    'scam.42 fake crypto',
+    'standalone_user',
+    'pureword',
+  ].join('\n');
+
+  const parsed = core.parseList(input);
+  assert.deepEqual(parsed, [
+    { handle: 'this', note: '明確帶 @ 的真實帳號仍會保留' },
+    { handle: 'accounts', note: '明確網址仍會保留' },
+    { handle: 'bot_999', note: '含底線或數字的裸帳號仍保留備註' },
+    { handle: 'scam.42', note: 'fake crypto' },
+    { handle: 'standalone_user', note: '' },
+    { handle: 'pureword', note: '' },
+  ]);
+});
+
+test('v3 sharded storage keeps meta tiny (<4KB) on 10k queue + 5k done, shards done into 32 buckets, and migrates legacy v2 cleanly', () => {
+  const queue = [];
+  const done = {};
+  for (let i = 0; i < 10000; i += 1) {
+    const h = `bot_user_${i}`;
+    queue.push({ handle: h, note: `spam note ${i}`, addedAt: 1000 + i });
+    if (i < 5000) {
+      done[h] = { status: i % 20 === 0 ? 'failed' : 'done', text: i % 20 === 0 ? '失敗' : '已封鎖', at: 2000 + i };
+    }
+  }
+
+  const bigState = {
+    ...core.defaultState(),
+    updatedAt: 99999,
+    auto: true,
+    queue,
+    done,
+    whitelist: ['safe_me'],
+  };
+
+  const split = core.splitStateForStorage(bigState);
+  const meta = split[core.STORAGE_KEYS.meta];
+  const metaBytes = Buffer.byteLength(JSON.stringify(meta), 'utf8');
+  assert.equal(metaBytes < 4096, true, `Expected meta payload < 4KB, got ${metaBytes} bytes`);
+  assert.equal(meta.queue, undefined);
+  assert.equal(meta.done, undefined);
+  assert.deepEqual(meta.statsCache, { pending: 5000, done: 4750, fail: 250, rate: '95%' });
+
+  // Verify 32-bucket sharding distributes 5,000 done entries evenly (each bucket << 5,000)
+  const bucketKeys = core.getAllDoneBucketKeys();
+  assert.equal(bucketKeys.length, 32);
+  let totalDoneInBuckets = 0;
+  let maxBucketSize = 0;
+  for (const bk of bucketKeys) {
+    const cnt = Object.keys(split[bk]).length;
+    totalDoneInBuckets += cnt;
+    if (cnt > maxBucketSize) maxBucketSize = cnt;
+  }
+  assert.equal(totalDoneInBuckets, 5000);
+  assert.equal(maxBucketSize < 300, true, `Expected balanced buckets (<300), got max ${maxBucketSize}`);
+
+  // Roundtrip assemble from v3 split keys
+  const assembled = core.assembleStateFromStorage(split);
+  assert.equal(assembled.migratedFromLegacy, false);
+  assert.equal(assembled.state.queue.length, 10000);
+  assert.equal(Object.keys(assembled.state.done).length, 5000);
+  assert.equal(assembled.state.auto, true);
+
+  // Legacy v2 auto-migration
+  const legacyAssembled = core.assembleStateFromStorage({
+    [core.STORAGE_KEYS.legacyV2]: {
+      queue: [{ handle: 'Old_Bot', note: 'legacy' }],
+      done: { Old_Bot: '已封鎖' },
+      updatedAt: 1234,
+    },
+  });
+  assert.equal(legacyAssembled.migratedFromLegacy, true);
+  assert.equal(legacyAssembled.state.queue[0].handle, 'old_bot');
+  assert.equal(legacyAssembled.state.done.old_bot.status, 'done');
+
+  // Popup summarizes v3 lightweight meta directly via statsCache without needing queue/done
+  const popup = require('../extension/popup.js');
+  const popupSummary = popup.summarizeState(meta, 1000);
+  assert.deepEqual(popupSummary, {
+    pending: 5000,
+    done: 4750,
+    fail: 250,
+    rate: '95%',
+    auto: true,
+    enabled: true,
+    activeHandle: '',
+  });
+});
+
+test('pickNextHandle stays accurate and fast on 10,000-item queue', () => {
+  const queue = Array.from({ length: 10000 }, (_, i) => ({ handle: `u_${i}`, note: '' }));
+  const done = {};
+  for (let i = 0; i < 9998; i += 1) {
+    done[`u_${i}`] = { status: 'done', text: '已封鎖', at: 1 };
+  }
+  const picked1 = core.pickNextHandle(queue, done, [], 'u_9998');
+  assert.deepEqual(picked1, { handle: 'u_9999', remainingCount: 2, isCurrentOnly: false });
+
+  const picked2 = core.pickNextHandle(queue, done, [], 'u_9999');
+  assert.deepEqual(picked2, { handle: 'u_9998', remainingCount: 2, isCurrentOnly: false });
+});
+
+
 

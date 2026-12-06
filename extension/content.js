@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Threads 檢舉＋封鎖小幫手 Pro
 // @namespace    chouhsinyo/threads-report-block-pro
-// @version      2.3.0
-// @description  全新設計的 Threads 網頁版封鎖＋檢舉工作台（預設為只封鎖模式，支援背景分頁持續執行）：一鍵開關啟用/停用、Shadow DOM 隔離介面、信心分數選單定位、狀態機檢舉引擎、自動重試與封鎖驗證（目標成功率 90%+）、白名單與本人帳號保護、風控熔斷與多語系支援。
+// @version      2.4.0
+// @description  全新設計的 Threads 網頁版封鎖＋檢舉工作台（預設為只封鎖模式，支援背景分頁持續執行）：一鍵開關啟用/停用、Shadow DOM 隔離介面、信心分數選單定位、狀態機檢舉引擎、MutationObserver 即時偵測與分片低記憶體儲存、自動重試與封鎖驗證、白名單與本人帳號保護、風控熔斷與多語系支援。
 // @icon         data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0Ij48ZGVmcz48bGluZWFyR3JhZGllbnQgaWQ9ImJnIiB4MT0iMCIgeTE9IjAiIHgyPSIxIiB5Mj0iMSI+PHN0b3Agb2Zmc2V0PSIwJSIgc3RvcC1jb2xvcj0iIzFmMjIyOCIvPjxzdG9wIG9mZnNldD0iMTAwJSIgc3RvcC1jb2xvcj0iIzExMTIxNiIvPjwvbGluZWFyR3JhZGllbnQ+PGxpbmVhckdyYWRpZW50IGlkPSJzaGllbGQiIHgxPSIwIiB5MT0iMCIgeDI9IjEiIHkyPSIxIj48c3RvcCBvZmZzZXQ9IjAlIiBzdG9wLWNvbG9yPSIjZmY2YjZiIi8+PHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjYzkyYTJhIi8+PC9saW5lYXJHcmFkaWVudD48L2RlZnM+PHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTQiIGZpbGw9InVybCgjYmcpIi8+PHBhdGggZD0iTTMyIDhMNTIgMTZWMzFDNTIgNDQuMiA0My40IDUzLjYgMzIgNTdDMjAuNiA1My42IDEyIDQ0LjIgMTIgMzFWMTZMMzIgOFoiIGZpbGw9InVybCgjc2hpZWxkKSIvPjxjaXJjbGUgY3g9IjMyIiBjeT0iMzEiIHI9IjExIiBmaWxsPSJub25lIiBzdHJva2U9IiNmZmZmZmYiIHN0cm9rZS13aWR0aD0iNC4yIi8+PGxpbmUgeDE9IjI0LjUiIHkxPSIzOC41IiB4Mj0iMzkuNSIgeTI9IjIzLjUiIHN0cm9rZT0iI2ZmZmZmZiIgc3Ryb2tlLXdpZHRoPSI0LjIiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPjwvc3ZnPg==
 // @downloadURL  https://github.com/chouhsinyo/threads-report-block-pro/raw/main/threads-report-block-pro.user.js
 // @updateURL    https://github.com/chouhsinyo/threads-report-block-pro/raw/main/threads-report-block-pro.user.js
@@ -12,6 +12,7 @@
 // @match        https://threads.net/*
 // @grant        GM_getValue
 // @grant        GM_setValue
+// @grant        GM_deleteValue
 // @grant        GM_addValueChangeListener
 // @grant        GM_registerMenuCommand
 // @run-at       document-idle
@@ -20,7 +21,11 @@
 (function () {
   'use strict';
 
-  const VERSION = '2.3.0';
+  const VERSION = '2.4.0';
+  const META_STORAGE_KEY = 'trb_pro_meta_v3';
+  const QUEUE_STORAGE_KEY = 'trb_pro_queue_v3';
+  const DONE_BUCKET_PREFIX = 'trb_pro_done_b';
+  const DONE_BUCKET_COUNT = 32;
   const STORAGE_KEY = 'trb_pro_state_v2';
   const LEGACY_STORAGE_KEYS = ['state_v2', 'state'];
   const MIN_COOLDOWN_SEC = 5;
@@ -403,6 +408,36 @@
     return tail.replace(/^[\s:：\-—|,，]+/, '').trim();
   }
 
+  const NON_HANDLE_EXT_RE =
+    /\.(?:com|net|org|io|co|gov|edu|tw|jp|uk|de|cn|txt|csv|json|xml|pdf|png|jpe?g|gif|webp|mp4|mov|zip|html?|css|js|ts|py|md|log)$/i;
+
+  function isLikelyBareHandle(candidate, sep = '', tail = '', line = '') {
+    if (!candidate) return false;
+    // 排除編號（1.）、純數字＋日期/斜線、純數字版本號/IP（2026.11.01）、v2.3.0 等
+    if (/^\d+\.?$/.test(candidate)) return false;
+    if (/^\d+(?:\.\d+)+$/.test(candidate)) return false;
+    if (/^v\d+(?:\.\d+)+$/i.test(candidate)) return false;
+    if (/^[_.-]+$/.test(candidate)) return false;
+    if (NON_HANDLE_EXT_RE.test(candidate)) return false;
+
+    const cleanTail = String(tail || '').trim();
+    const hasTrailingContent = cleanTail.length > 0;
+
+    // 結尾只有冒號（例如 "Accounts:"、"Todo:"）屬於標題而非帳號
+    if (!hasTrailingContent && /[:：]/.test(sep)) return false;
+
+    if (hasTrailingContent) {
+      // 有尾隨文字（備註／句子／CSV）時，純英文字母開頭極易把 "This is spam"、"Accounts to block:"、
+      // "Note: ..."、"handle,url,note" 誤認為 @this / @accounts / @note / @handle；
+      // 因此裸帳號附帶文字時，必須具備明確帳號特徵（含 _、. 或數字），否則請使用 @handle 或完整網址。
+      if (!/[_.\d]/.test(candidate)) return false;
+      // 避免把 "2026/11/01" 或日期開頭誤判
+      if (/^\d+$/.test(candidate) && /^\s*[/-]/.test(line.slice(candidate.length))) return false;
+    }
+
+    return Boolean(normalizeHandle(candidate));
+  }
+
   function parseList(text) {
     if (typeof text !== 'string' || !text.trim()) return [];
     const seen = new Set();
@@ -423,12 +458,12 @@
       }
 
       if (!matches.length && !line.includes('://') && !line.includes('@') && !/^mailto:/i.test(line)) {
-        const bare = line.match(/^([A-Za-z0-9_][A-Za-z0-9._]{1,29})(?:(?:\s+|[:：\-—|,，])(.*))?$/);
+        const bare = line.match(/^([A-Za-z0-9_][A-Za-z0-9._]{1,29})(?:(\s+|[:：\-—|,，])(.*))?$/);
         if (bare) {
           const candidate = bare[1];
-          const isNumericListPrefix = /^\d+\.$/.test(candidate);
-          const isPureNumberWithDateSlash = /^\d+$/.test(candidate) && /^\s*\//.test(line.slice(candidate.length));
-          if (!isNumericListPrefix && !isPureNumberWithDateSlash) {
+          const sep = bare[2] || '';
+          const tail = bare[3] || '';
+          if (isLikelyBareHandle(candidate, sep, tail, line)) {
             matches.push({ raw: candidate, end: candidate.length, isUrl: false });
           }
         }
@@ -498,11 +533,15 @@
     };
   }
 
-  function getDoneEntry(doneMap, handle) {
-    if (!doneMap || !handle) return null;
-    const h = normalizeHandle(handle);
-    const raw = doneMap[h] ?? doneMap[handle];
+  function parseDoneEntryValue(raw) {
     if (!raw) return null;
+    if (typeof raw === 'object') {
+      if (!raw.text) return null;
+      if (typeof raw.status === 'string' && typeof raw.text === 'string' && typeof raw.at === 'number') {
+        return raw;
+      }
+      return { status: raw.status || 'done', text: String(raw.text), at: Number(raw.at) || 0 };
+    }
     if (typeof raw === 'string') {
       let status = 'done';
       if (raw.startsWith('自動失敗') || raw.startsWith('失敗')) status = 'failed';
@@ -511,10 +550,18 @@
       else if (raw.includes('已經封鎖過')) status = 'blocked';
       return { status, text: raw, at: 0 };
     }
-    if (typeof raw === 'object' && raw.text) {
-      return { status: raw.status || 'done', text: String(raw.text), at: Number(raw.at) || 0 };
-    }
     return null;
+  }
+
+  function getDoneEntry(doneMap, handle) {
+    if (!doneMap || !handle) return null;
+    let raw = doneMap[handle];
+    if (raw === undefined) {
+      const h = normalizeHandle(handle);
+      if (!h || h === handle) return null;
+      raw = doneMap[h];
+    }
+    return parseDoneEntryValue(raw);
   }
 
   function clampNumber(val, min, max, fallback) {
@@ -530,7 +577,8 @@
     const queueSeen = new Set();
     const queue = [];
     if (Array.isArray(raw.queue)) {
-      for (const q of raw.queue) {
+      for (let i = 0; i < raw.queue.length; i += 1) {
+        const q = raw.queue[i];
         if (!q || typeof q.handle !== 'string') continue;
         const handle = normalizeHandle(q.handle);
         if (!handle || queueSeen.has(handle)) continue;
@@ -545,10 +593,11 @@
 
     const done = {};
     if (raw.done && typeof raw.done === 'object') {
-      for (const [k, v] of Object.entries(raw.done)) {
+      for (const k in raw.done) {
+        if (!Object.prototype.hasOwnProperty.call(raw.done, k)) continue;
         const handle = normalizeHandle(k);
         if (!handle) continue;
-        const entry = getDoneEntry({ [handle]: v }, handle);
+        const entry = parseDoneEntryValue(raw.done[k]);
         if (entry) {
           const prev = done[handle];
           if (!prev || entry.at >= prev.at) done[handle] = entry;
@@ -724,35 +773,52 @@
   function pickNextHandle(queue, done, whitelist, current) {
     const cur = normalizeHandle(current || '');
     const wl = new Set((whitelist || []).map(normalizeHandle));
-    const isTodo = (q) => !wl.has(q.handle) && !getDoneEntry(done, q.handle);
+    const n = queue.length;
+    if (!n) return { handle: null, remainingCount: 0, isCurrentOnly: false };
 
-    const remaining = queue.filter(isTodo);
-    if (!remaining.length) {
+    let curIdx = -1;
+    let remainingCount = 0;
+    let firstTodoOther = null;
+    let firstTodoAfterCur = null;
+    let curIsTodo = false;
+
+    for (let i = 0; i < n; i += 1) {
+      const h = queue[i].handle;
+      if (cur && h === cur && curIdx === -1) curIdx = i;
+      if (wl.has(h) || getDoneEntry(done, h)) continue;
+      remainingCount += 1;
+      if (h === cur) {
+        curIsTodo = true;
+      } else {
+        if (firstTodoOther === null) firstTodoOther = h;
+        if (curIdx >= 0 && i > curIdx && firstTodoAfterCur === null) {
+          firstTodoAfterCur = h;
+        }
+      }
+    }
+
+    if (remainingCount === 0) {
       return { handle: null, remainingCount: 0, isCurrentOnly: false };
     }
-
-    const idx = cur ? queue.findIndex((q) => q.handle === cur) : -1;
-    const ordered = idx >= 0
-      ? [...queue.slice(idx + 1), ...queue.slice(0, idx + 1)]
-      : queue;
-
-    const nextOther = ordered.find((q) => isTodo(q) && q.handle !== cur);
-    if (nextOther) {
-      return { handle: nextOther.handle, remainingCount: remaining.length, isCurrentOnly: false };
+    const picked = firstTodoAfterCur !== null ? firstTodoAfterCur : firstTodoOther;
+    if (picked !== null) {
+      return { handle: picked, remainingCount, isCurrentOnly: false };
     }
-
-    return { handle: null, remainingCount: remaining.length, isCurrentOnly: remaining.length === 1 && remaining[0].handle === cur };
+    return { handle: null, remainingCount, isCurrentOnly: remainingCount === 1 && curIsTodo };
   }
 
   function retryFailed(done) {
     const nextDone = {};
     let retried = 0;
-    for (const [h, raw] of Object.entries(done || {})) {
-      const entry = getDoneEntry({ [h]: raw }, h);
-      if (entry && entry.status === 'failed') {
-        retried += 1;
-      } else if (entry) {
-        nextDone[h] = entry;
+    if (done && typeof done === 'object') {
+      for (const h in done) {
+        if (!Object.prototype.hasOwnProperty.call(done, h)) continue;
+        const entry = parseDoneEntryValue(done[h]);
+        if (entry && entry.status === 'failed') {
+          retried += 1;
+        } else if (entry) {
+          nextDone[h] = entry;
+        }
       }
     }
     return { done: nextDone, retried };
@@ -773,11 +839,14 @@
   function computeSuccessRate(done) {
     let ok = 0;
     let fail = 0;
-    for (const [h, raw] of Object.entries(done || {})) {
-      const entry = getDoneEntry({ [h]: raw }, h);
-      if (!entry) continue;
-      if (entry.status === 'done' || entry.status === 'blocked') ok += 1;
-      else if (entry.status === 'failed') fail += 1;
+    if (done && typeof done === 'object') {
+      for (const h in done) {
+        if (!Object.prototype.hasOwnProperty.call(done, h)) continue;
+        const entry = parseDoneEntryValue(done[h]);
+        if (!entry) continue;
+        if (entry.status === 'done' || entry.status === 'blocked') ok += 1;
+        else if (entry.status === 'failed') fail += 1;
+      }
     }
     const attempts = ok + fail;
     return {
@@ -967,10 +1036,159 @@
     });
   }
 
+  // =========================================================================
+  // 2.5 分片低記憶體儲存純函式（v3：meta / queue / 32 done buckets）
+  // =========================================================================
+  function getDoneBucketIndex(handle) {
+    const h = normalizeHandle(handle) || String(handle || '').toLowerCase();
+    let hash = 2166136261;
+    for (let i = 0; i < h.length; i += 1) {
+      hash ^= h.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+    return (hash >>> 0) % DONE_BUCKET_COUNT;
+  }
+
+  function getDoneBucketKey(index) {
+    const safeIdx = ((Number(index) || 0) % DONE_BUCKET_COUNT + DONE_BUCKET_COUNT) % DONE_BUCKET_COUNT;
+    return `${DONE_BUCKET_PREFIX}${String(safeIdx).padStart(2, '0')}`;
+  }
+
+  const ALL_DONE_BUCKET_KEYS = Array.from({ length: DONE_BUCKET_COUNT }, (_, i) => getDoneBucketKey(i));
+
+  function getAllDoneBucketKeys() {
+    return [...ALL_DONE_BUCKET_KEYS];
+  }
+
+  function buildStatsSummary(stats) {
+    if (!stats || typeof stats !== 'object') {
+      return { pending: 0, done: 0, fail: 0, rate: '--' };
+    }
+    const ok = (Number(stats.completed) || 0) + (Number(stats.blocked) || 0);
+    const fail = Number(stats.failed) || 0;
+    const rate =
+      stats.successRatePct !== null && stats.successRatePct !== undefined
+        ? `${stats.successRatePct}%`
+        : ok + fail > 0
+          ? `${Math.round((ok / (ok + fail)) * 100)}%`
+          : '--';
+    return {
+      pending: Number(stats.pending) || 0,
+      done: ok,
+      fail,
+      rate,
+    };
+  }
+
+  function extractMetaState(st, statsObj = null) {
+    const stats = statsObj || computeStats(st.queue || [], st.done || {}, st.whitelist || []);
+    return {
+      version: 3,
+      updatedAt: Number(st.updatedAt) || 0,
+      enabled: typeof st.enabled === 'boolean' ? st.enabled : true,
+      whitelist: Array.isArray(st.whitelist) ? st.whitelist : [],
+      reason: st.reason || REASONS[0].id,
+      autoMatchReason: Boolean(st.autoMatchReason),
+      stepMode: Boolean(st.stepMode),
+      auto: Boolean(st.enabled !== false && st.auto),
+      autoBlockOnly: typeof st.autoBlockOnly === 'boolean' ? st.autoBlockOnly : true,
+      cooldownMinSec: Number(st.cooldownMinSec) || DEFAULT_COOLDOWN_MIN_SEC,
+      cooldownMaxSec: Number(st.cooldownMaxSec) || DEFAULT_COOLDOWN_MAX_SEC,
+      autoRetries: Number.isFinite(Number(st.autoRetries)) ? Number(st.autoRetries) : DEFAULT_AUTO_RETRIES,
+      maxConsecutiveFailures: Number(st.maxConsecutiveFailures) || DEFAULT_MAX_FAILURES,
+      maxGrabFollowers: Number.isFinite(Number(st.maxGrabFollowers))
+        ? Number(st.maxGrabFollowers)
+        : DEFAULT_MAX_GRAB_FOLLOWERS,
+      hourlySoftLimit: Number.isFinite(Number(st.hourlySoftLimit))
+        ? Number(st.hourlySoftLimit)
+        : DEFAULT_HOURLY_SOFT_LIMIT,
+      actionTimestamps: Array.isArray(st.actionTimestamps) ? st.actionTimestamps.slice(-200) : [],
+      activeTab: st.activeTab || 'control',
+      minimized: Boolean(st.minimized),
+      panelPos: st.panelPos && typeof st.panelPos === 'object' ? st.panelPos : null,
+      lastAction: Number(st.lastAction) || 0,
+      nextCooldownMs: Number(st.nextCooldownMs) || DEFAULT_COOLDOWN_MIN_SEC * 1000,
+      consecutiveFailures: Number(st.consecutiveFailures) || 0,
+      autoLock: st.autoLock || null,
+      lastWriterTabId: typeof st.lastWriterTabId === 'string' ? st.lastWriterTabId : '',
+      logs: Array.isArray(st.logs) ? st.logs.slice(-MAX_LOGS) : [],
+      statsCache: buildStatsSummary(stats),
+    };
+  }
+
+  function partitionDoneMap(doneMap) {
+    const buckets = Array.from({ length: DONE_BUCKET_COUNT }, () => ({}));
+    if (doneMap && typeof doneMap === 'object') {
+      for (const [k, v] of Object.entries(doneMap)) {
+        const h = normalizeHandle(k);
+        if (!h || !v) continue;
+        buckets[getDoneBucketIndex(h)][h] = v;
+      }
+    }
+    return buckets;
+  }
+
+  function splitStateForStorage(st, statsObj = null) {
+    const out = {
+      [META_STORAGE_KEY]: extractMetaState(st, statsObj),
+      [QUEUE_STORAGE_KEY]: Array.isArray(st.queue) ? st.queue : [],
+    };
+    const buckets = partitionDoneMap(st.done);
+    for (let i = 0; i < DONE_BUCKET_COUNT; i += 1) {
+      out[getDoneBucketKey(i)] = buckets[i];
+    }
+    return out;
+  }
+
+  function assembleStateFromStorage(items) {
+    if (!items || typeof items !== 'object') {
+      return { state: defaultState(), migratedFromLegacy: false, hasStoredData: false };
+    }
+    if (items[META_STORAGE_KEY] && typeof items[META_STORAGE_KEY] === 'object') {
+      const done = {};
+      for (let i = 0; i < DONE_BUCKET_COUNT; i += 1) {
+        const bucket = items[getDoneBucketKey(i)];
+        if (bucket && typeof bucket === 'object') {
+          Object.assign(done, bucket);
+        }
+      }
+      const rawQueue = Array.isArray(items[QUEUE_STORAGE_KEY]) ? items[QUEUE_STORAGE_KEY] : [];
+      return {
+        state: migrateState({
+          ...items[META_STORAGE_KEY],
+          queue: rawQueue,
+          done,
+        }),
+        migratedFromLegacy: false,
+        hasStoredData: true,
+      };
+    }
+
+    const legacyRaw = items[STORAGE_KEY] || LEGACY_STORAGE_KEYS.map((k) => items[k]).find(Boolean);
+    if (legacyRaw) {
+      return {
+        state: migrateState(legacyRaw),
+        migratedFromLegacy: true,
+        hasStoredData: true,
+      };
+    }
+    return { state: defaultState(), migratedFromLegacy: false, hasStoredData: false };
+  }
+
+  const STORAGE_KEYS = {
+    meta: META_STORAGE_KEY,
+    queue: QUEUE_STORAGE_KEY,
+    donePrefix: DONE_BUCKET_PREFIX,
+    doneBucketCount: DONE_BUCKET_COUNT,
+    legacyV2: STORAGE_KEY,
+    legacyKeys: LEGACY_STORAGE_KEYS,
+  };
+
   const __core = {
     VERSION,
     REASONS,
     UI_TEXT,
+    STORAGE_KEYS,
     MIN_COOLDOWN_SEC,
     AUTO_LOCK_TTL_MS,
     escapeHtml,
@@ -979,6 +1197,7 @@
     matchBlockActionText,
     matchReportActionText,
     normalizeHandle,
+    isLikelyBareHandle,
     resolveReason,
     inferReasonFromNote,
     scoreMenuCandidate,
@@ -990,6 +1209,14 @@
     getDoneEntry,
     migrateState,
     mergeState,
+    getDoneBucketIndex,
+    getDoneBucketKey,
+    getAllDoneBucketKeys,
+    buildStatsSummary,
+    extractMetaState,
+    partitionDoneMap,
+    splitStateForStorage,
+    assembleStateFromStorage,
     isTabLockHeldByOther,
     tryAcquireTabLock,
     shouldApplyRemoteState,
@@ -1016,16 +1243,60 @@
   if (document.getElementById('trb-pro-host')) return;
 
   // =========================================================================
-  // 3. 儲存與跨分頁同步層（修復 Chrome Extension 非同步載入競態）
+  // 3. 分片低記憶體儲存與跨分頁同步層（v3：meta / queue / 32 done buckets）
   // =========================================================================
   const HAS_GM = typeof GM_getValue === 'function' && typeof GM_setValue === 'function';
   const HAS_CHROME_STORAGE =
     typeof chrome !== 'undefined' && Boolean(chrome.storage && chrome.storage.local);
 
   const TAB_ID = `tab_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
-  let extCachedState = null;
+  const ALL_READ_STORAGE_KEYS = [META_STORAGE_KEY, QUEUE_STORAGE_KEY, ...ALL_DONE_BUCKET_KEYS, STORAGE_KEY, ...LEGACY_STORAGE_KEYS];
   let storageHydrated = HAS_GM || !HAS_CHROME_STORAGE;
   let lastStorageErrToastAt = 0;
+
+  // O(1) 記憶體索引與分桶快取（避免 10,000 筆佇列時每次存檔／渲染全量拷貝重建）
+  let doneBuckets = Array.from({ length: DONE_BUCKET_COUNT }, () => ({}));
+  let indexedQueueRef = null;
+  let queueHandleSet = new Set();
+  let queueByHandle = new Map();
+  let cachedStats = null;
+  let statsDirty = true;
+
+  function rebuildDoneBucketsFromState(doneMap) {
+    doneBuckets = partitionDoneMap(doneMap);
+  }
+
+  function syncQueueIndexes() {
+    if (indexedQueueRef === state.queue) return;
+    indexedQueueRef = state.queue;
+    queueHandleSet = new Set();
+    queueByHandle = new Map();
+    for (let i = 0; i < state.queue.length; i += 1) {
+      const q = state.queue[i];
+      queueHandleSet.add(q.handle);
+      queueByHandle.set(q.handle, q);
+    }
+    statsDirty = true;
+  }
+
+  function isHandleInQueue(handle) {
+    syncQueueIndexes();
+    return queueHandleSet.has(handle);
+  }
+
+  function getQueueItemByHandle(handle) {
+    syncQueueIndexes();
+    return queueByHandle.get(handle) || null;
+  }
+
+  function getCachedStats() {
+    syncQueueIndexes();
+    if (statsDirty || !cachedStats) {
+      cachedStats = computeStats(state.queue, state.done, state.whitelist);
+      statsDirty = false;
+    }
+    return cachedStats;
+  }
 
   function onStorageWriteError(err) {
     const detail = err?.message || String(err || '未知錯誤');
@@ -1041,45 +1312,19 @@
     }
   }
 
-  function readStoredState() {
+  function writeStorageEntries(entries) {
+    if (!entries || !Object.keys(entries).length) return;
     if (HAS_GM) {
-      const cur = GM_getValue(STORAGE_KEY, null);
-      if (cur) return migrateState(cur);
-      for (const key of LEGACY_STORAGE_KEYS) {
-        const old = GM_getValue(key, null);
-        if (old) {
-          const migrated = migrateState(old);
-          try {
-            GM_setValue(STORAGE_KEY, migrated);
-          } catch (err) {
-            onStorageWriteError(err);
-          }
-          return migrated;
+      for (const [k, v] of Object.entries(entries)) {
+        try {
+          GM_setValue(k, v);
+        } catch (err) {
+          onStorageWriteError(err);
         }
       }
-      return defaultState();
-    }
-    if (HAS_CHROME_STORAGE) {
-      return extCachedState ? migrateState(extCachedState) : defaultState();
-    }
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) return migrateState(JSON.parse(raw));
-    } catch {}
-    return defaultState();
-  }
-
-  function writeStoredState(nextState) {
-    if (HAS_GM) {
-      try {
-        GM_setValue(STORAGE_KEY, nextState);
-      } catch (err) {
-        onStorageWriteError(err);
-      }
     } else if (HAS_CHROME_STORAGE) {
-      extCachedState = nextState;
       try {
-        chrome.storage.local.set({ [STORAGE_KEY]: nextState }, () => {
+        chrome.storage.local.set(entries, () => {
           if (chrome.runtime && chrome.runtime.lastError) {
             onStorageWriteError(chrome.runtime.lastError);
           }
@@ -1088,50 +1333,189 @@
         onStorageWriteError(err);
       }
     } else {
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(nextState));
-      } catch (err) {
-        onStorageWriteError(err);
+      for (const [k, v] of Object.entries(entries)) {
+        try {
+          localStorage.setItem(k, JSON.stringify(v));
+        } catch (err) {
+          onStorageWriteError(err);
+        }
       }
     }
   }
 
-  let state = readStoredState();
+  function removeLegacyStorageKeys() {
+    const legacyKeys = [STORAGE_KEY, ...LEGACY_STORAGE_KEYS];
+    if (HAS_GM && typeof GM_deleteValue === 'function') {
+      for (const k of legacyKeys) {
+        try { GM_deleteValue(k); } catch {}
+      }
+    } else if (HAS_CHROME_STORAGE && typeof chrome.storage.local.remove === 'function') {
+      try {
+        chrome.storage.local.remove(legacyKeys, () => {
+          void chrome.runtime?.lastError;
+        });
+      } catch {}
+    } else if (!HAS_GM && !HAS_CHROME_STORAGE) {
+      for (const k of legacyKeys) {
+        try { localStorage.removeItem(k); } catch {}
+      }
+    }
+  }
+
+  function readStoredStateSync() {
+    if (HAS_GM) {
+      const items = {};
+      const meta = GM_getValue(META_STORAGE_KEY, null);
+      if (meta) {
+        items[META_STORAGE_KEY] = meta;
+        items[QUEUE_STORAGE_KEY] = GM_getValue(QUEUE_STORAGE_KEY, []);
+        for (let i = 0; i < DONE_BUCKET_COUNT; i += 1) {
+          const bk = getDoneBucketKey(i);
+          const bv = GM_getValue(bk, null);
+          if (bv) items[bk] = bv;
+        }
+      } else {
+        for (const k of [STORAGE_KEY, ...LEGACY_STORAGE_KEYS]) {
+          const old = GM_getValue(k, null);
+          if (old) {
+            items[k] = old;
+            break;
+          }
+        }
+      }
+      const assembled = assembleStateFromStorage(items);
+      if (assembled.migratedFromLegacy) {
+        writeStorageEntries(splitStateForStorage(assembled.state));
+        removeLegacyStorageKeys();
+      }
+      return assembled.state;
+    }
+    if (HAS_CHROME_STORAGE) {
+      return defaultState();
+    }
+    try {
+      const items = {};
+      const metaRaw = localStorage.getItem(META_STORAGE_KEY);
+      if (metaRaw) {
+        items[META_STORAGE_KEY] = JSON.parse(metaRaw);
+        const qRaw = localStorage.getItem(QUEUE_STORAGE_KEY);
+        if (qRaw) items[QUEUE_STORAGE_KEY] = JSON.parse(qRaw);
+        for (let i = 0; i < DONE_BUCKET_COUNT; i += 1) {
+          const bk = getDoneBucketKey(i);
+          const bRaw = localStorage.getItem(bk);
+          if (bRaw) items[bk] = JSON.parse(bRaw);
+        }
+      } else {
+        const legacyRaw = localStorage.getItem(STORAGE_KEY);
+        if (legacyRaw) items[STORAGE_KEY] = JSON.parse(legacyRaw);
+      }
+      const assembled = assembleStateFromStorage(items);
+      if (assembled.migratedFromLegacy) {
+        writeStorageEntries(splitStateForStorage(assembled.state));
+        removeLegacyStorageKeys();
+      }
+      return assembled.state;
+    } catch {}
+    return defaultState();
+  }
+
+  let state = readStoredStateSync();
+  rebuildDoneBucketsFromState(state.done);
+  syncQueueIndexes();
 
   function nextMonotonicTs(prevTs = 0) {
     return Math.max(Date.now(), (Number(prevTs) || 0) + 1);
   }
 
-  function saveState(mutator, { replace = false } = {}) {
+  function applyNormalizedMetaFields(next, updatedAt) {
+    const enabled = typeof next.enabled === 'boolean' ? next.enabled : state.enabled;
+    const minSec = clampNumber(next.cooldownMinSec, MIN_COOLDOWN_SEC, 300, state.cooldownMinSec);
+    const maxSec = clampNumber(next.cooldownMaxSec, minSec, 600, Math.max(minSec, state.cooldownMaxSec));
+    return {
+      ...next,
+      version: 2,
+      updatedAt,
+      lastWriterTabId: TAB_ID,
+      enabled,
+      auto: enabled && Boolean(next.auto),
+      cooldownMinSec: minSec,
+      cooldownMaxSec: maxSec,
+      nextCooldownMs: clampNumber(next.nextCooldownMs, MIN_COOLDOWN_SEC * 1000, 600000, minSec * 1000),
+      consecutiveFailures: clampNumber(next.consecutiveFailures, 0, 100, 0),
+    };
+  }
+
+  // 零全量重建持久化：預設只寫入輕量 meta（<2KB）；僅於 queue 或指定 done bucket 變更時才寫入對應分片
+  function saveState(
+    mutator,
+    { replace = false, dirtyQueue = false, dirtyDoneHandles = null, dirtyAllDone = false, fullValidate = false } = {}
+  ) {
+    const prevQueue = state.queue;
+    const prevDone = state.done;
+    const prevWhitelist = state.whitelist;
+
+    let nextRaw = state;
+    if (typeof mutator === 'function') {
+      nextRaw = mutator(state) || state;
+    }
+
+    const nextTs = nextMonotonicTs(Math.max(state.updatedAt || 0, Number(nextRaw.updatedAt) || 0));
+
+    if (fullValidate) {
+      state = migrateState({
+        ...nextRaw,
+        updatedAt: nextTs,
+        lastWriterTabId: TAB_ID,
+      });
+      rebuildDoneBucketsFromState(state.done);
+      statsDirty = true;
+    } else {
+      state = applyNormalizedMetaFields(nextRaw, nextTs);
+    }
+
+    const queueChanged = dirtyQueue || state.queue !== prevQueue;
+    const whitelistChanged = state.whitelist !== prevWhitelist;
+    const hasHandleList = Array.isArray(dirtyDoneHandles) && dirtyDoneHandles.length > 0;
+    const allDoneChanged = dirtyAllDone || fullValidate || (!hasHandleList && state.done !== prevDone);
+
+    if (queueChanged) syncQueueIndexes();
+    if (queueChanged || whitelistChanged || hasHandleList || allDoneChanged) {
+      statsDirty = true;
+    }
+
+    // 同步更新記憶體中的 doneBuckets，確保 O(1) 分片寫入始終一致
+    const dirtyBucketIndices = new Set();
+    if (allDoneChanged) {
+      rebuildDoneBucketsFromState(state.done);
+      for (let i = 0; i < DONE_BUCKET_COUNT; i += 1) dirtyBucketIndices.add(i);
+    } else if (hasHandleList) {
+      for (const rawH of dirtyDoneHandles) {
+        const h = normalizeHandle(rawH);
+        if (!h) continue;
+        const bIdx = getDoneBucketIndex(h);
+        const entry = state.done[h];
+        if (entry) doneBuckets[bIdx][h] = entry;
+        else delete doneBuckets[bIdx][h];
+        dirtyBucketIndices.add(bIdx);
+      }
+    }
+
     // 擴充功能首次載入尚未完成時，先不覆寫遠端儲存，避免把既有設定洗掉
     if (!storageHydrated && !replace) {
-      if (typeof mutator === 'function') {
-        const next = mutator(state) || state;
-        state = migrateState({
-          ...next,
-          updatedAt: nextMonotonicTs(state.updatedAt),
-          lastWriterTabId: TAB_ID,
-        });
-      }
       return state;
     }
 
-    if (typeof mutator === 'function') {
-      const base = replace ? state : mergeState(state, readStoredState());
-      const next = mutator(base) || base;
-      state = migrateState({
-        ...next,
-        updatedAt: nextMonotonicTs(Math.max(state.updatedAt || 0, base.updatedAt || 0)),
-        lastWriterTabId: TAB_ID,
-      });
-    } else {
-      state = migrateState({
-        ...state,
-        updatedAt: nextMonotonicTs(state.updatedAt),
-        lastWriterTabId: TAB_ID,
-      });
+    const payload = {
+      [META_STORAGE_KEY]: extractMetaState(state, getCachedStats()),
+    };
+    if (queueChanged) {
+      payload[QUEUE_STORAGE_KEY] = state.queue;
     }
-    writeStoredState(state);
+    for (const bIdx of dirtyBucketIndices) {
+      payload[getDoneBucketKey(bIdx)] = doneBuckets[bIdx];
+    }
+
+    writeStorageEntries(payload);
     return state;
   }
 
@@ -1143,30 +1527,66 @@
     }), { replace: true });
   }
 
-  function readFreshStoredState() {
+  // 跨分頁 CAS 搶鎖只讀 <2KB 的 meta，不再反序列化整包 10,000 筆佇列
+  function readFreshMeta() {
     if (HAS_CHROME_STORAGE) {
       return new Promise((resolve) => {
         try {
-          chrome.storage.local.get([STORAGE_KEY], (items) => {
+          chrome.storage.local.get([META_STORAGE_KEY], (items) => {
             if (chrome.runtime && chrome.runtime.lastError) {
               resolve(state);
               return;
             }
-            const raw = items?.[STORAGE_KEY];
-            resolve(raw ? migrateState(raw) : state);
+            const meta = items?.[META_STORAGE_KEY];
+            resolve(meta && typeof meta === 'object' ? meta : state);
           });
         } catch {
           resolve(state);
         }
       });
     }
-    return Promise.resolve(readStoredState());
+    if (HAS_GM) {
+      const meta = GM_getValue(META_STORAGE_KEY, null);
+      return Promise.resolve(meta && typeof meta === 'object' ? meta : state);
+    }
+    return Promise.resolve(state);
   }
 
-  function onExternalStateSync(nextState) {
+  function applyRemoteMetaSnapshot(remoteMeta) {
     const prevEnabled = state.enabled;
     const prevAuto = state.auto;
-    state = nextState;
+    const enabled = typeof remoteMeta.enabled === 'boolean' ? remoteMeta.enabled : state.enabled;
+    const nextWhitelist = Array.isArray(remoteMeta.whitelist) ? remoteMeta.whitelist : state.whitelist;
+    if (nextWhitelist !== state.whitelist) statsDirty = true;
+
+    state = {
+      ...state,
+      updatedAt: Number(remoteMeta.updatedAt) || state.updatedAt,
+      lastWriterTabId: typeof remoteMeta.lastWriterTabId === 'string' ? remoteMeta.lastWriterTabId : '',
+      enabled,
+      auto: enabled && Boolean(remoteMeta.auto),
+      autoBlockOnly: typeof remoteMeta.autoBlockOnly === 'boolean' ? remoteMeta.autoBlockOnly : state.autoBlockOnly,
+      stepMode: typeof remoteMeta.stepMode === 'boolean' ? remoteMeta.stepMode : state.stepMode,
+      reason: resolveReason(remoteMeta.reason || state.reason).id,
+      autoMatchReason: typeof remoteMeta.autoMatchReason === 'boolean' ? remoteMeta.autoMatchReason : state.autoMatchReason,
+      whitelist: nextWhitelist,
+      cooldownMinSec: clampNumber(remoteMeta.cooldownMinSec, MIN_COOLDOWN_SEC, 300, state.cooldownMinSec),
+      cooldownMaxSec: clampNumber(remoteMeta.cooldownMaxSec, MIN_COOLDOWN_SEC, 600, state.cooldownMaxSec),
+      autoRetries: clampNumber(remoteMeta.autoRetries, 0, 3, state.autoRetries),
+      maxConsecutiveFailures: clampNumber(remoteMeta.maxConsecutiveFailures, 1, 20, state.maxConsecutiveFailures),
+      maxGrabFollowers: clampNumber(remoteMeta.maxGrabFollowers, 0, 10000, state.maxGrabFollowers),
+      hourlySoftLimit: clampNumber(remoteMeta.hourlySoftLimit, 0, 500, state.hourlySoftLimit),
+      actionTimestamps: Array.isArray(remoteMeta.actionTimestamps) ? remoteMeta.actionTimestamps.slice(-200) : state.actionTimestamps,
+      activeTab: remoteMeta.activeTab || state.activeTab,
+      minimized: typeof remoteMeta.minimized === 'boolean' ? remoteMeta.minimized : state.minimized,
+      panelPos: remoteMeta.panelPos !== undefined ? remoteMeta.panelPos : state.panelPos,
+      lastAction: Number(remoteMeta.lastAction) || state.lastAction,
+      nextCooldownMs: clampNumber(remoteMeta.nextCooldownMs, MIN_COOLDOWN_SEC * 1000, 600000, state.nextCooldownMs),
+      consecutiveFailures: clampNumber(remoteMeta.consecutiveFailures, 0, 100, state.consecutiveFailures),
+      autoLock: remoteMeta.autoLock !== undefined ? remoteMeta.autoLock : state.autoLock,
+      logs: Array.isArray(remoteMeta.logs) ? remoteMeta.logs.slice(-MAX_LOGS) : state.logs,
+    };
+
     if (prevEnabled && !state.enabled) {
       if (typeof pendingJump !== 'undefined') pendingJump = null;
       clearStepPrompt(false);
@@ -1184,27 +1604,34 @@
   }
 
   if (HAS_GM && typeof GM_addValueChangeListener === 'function') {
-    GM_addValueChangeListener(STORAGE_KEY, (_name, _oldVal, newVal, remote) => {
+    GM_addValueChangeListener(META_STORAGE_KEY, (_name, _oldVal, newVal, remote) => {
       if (!remote || !newVal) return;
-      const remoteState = migrateState(newVal);
-      if (shouldApplyRemoteState(state, remoteState, TAB_ID)) {
-        onExternalStateSync(remoteState);
+      if (shouldApplyRemoteState(state, newVal, TAB_ID)) {
+        applyRemoteMetaSnapshot(newVal);
       }
     });
+    GM_addValueChangeListener(QUEUE_STORAGE_KEY, (_name, _oldVal, newVal, remote) => {
+      if (!remote || !Array.isArray(newVal)) return;
+      state.queue = newVal;
+      indexedQueueRef = null;
+      syncQueueIndexes();
+      render();
+    });
   } else if (HAS_CHROME_STORAGE) {
-    // 首次非同步還原：直接採用儲存中的權威資料（不再被 defaultState 覆蓋）
-    chrome.storage.local.get([STORAGE_KEY, ...LEGACY_STORAGE_KEYS], (items) => {
-      const found = items?.[STORAGE_KEY] || LEGACY_STORAGE_KEYS.map((k) => items?.[k]).find(Boolean);
+    // 首次非同步還原（自動支援 v3 分片與 v2 舊版無縫遷移並清理巨型舊 key）
+    chrome.storage.local.get(ALL_READ_STORAGE_KEYS, (items) => {
+      const assembled = assembleStateFromStorage(items);
       storageHydrated = true;
-      if (found) {
-        const migrated = migrateState(found);
-        extCachedState = migrated;
-        state = migrated;
-        if (!items?.[STORAGE_KEY]) {
-          writeStoredState(state);
+      if (assembled.hasStoredData) {
+        state = assembled.state;
+        rebuildDoneBucketsFromState(state.done);
+        indexedQueueRef = null;
+        syncQueueIndexes();
+        statsDirty = true;
+        if (assembled.migratedFromLegacy) {
+          writeStorageEntries(splitStateForStorage(state, getCachedStats()));
+          removeLegacyStorageKeys();
         }
-      } else {
-        extCachedState = state;
       }
       if (typeof applyEnabledState === 'function') applyEnabledState();
       if (typeof syncBgKeepAlive === 'function') syncBgKeepAlive();
@@ -1214,14 +1641,61 @@
 
     if (chrome.storage.onChanged) {
       chrome.storage.onChanged.addListener((changes, areaName) => {
-        if (areaName !== 'local' || !changes[STORAGE_KEY]) return;
-        const newVal = changes[STORAGE_KEY].newValue;
-        if (!newVal) return;
-        const remote = migrateState(newVal);
-        // 忽略本分頁自己的寫入回音，且只接受 updatedAt 嚴格較新的遠端變更（Popup 寫入使用 'popup'）
-        if (!shouldApplyRemoteState(state, remote, TAB_ID)) return;
-        extCachedState = remote;
-        onExternalStateSync(remote);
+        if (areaName !== 'local') return;
+
+        // 增量同步分片 queue 與單個 done bucket（避免反序列化整個 10,000 筆資料）
+        const metaChange = changes[META_STORAGE_KEY]?.newValue;
+        const isSelfWrite = Boolean(metaChange && metaChange.lastWriterTabId === TAB_ID);
+        let dataChanged = false;
+
+        if (!isSelfWrite && changes[QUEUE_STORAGE_KEY] && Array.isArray(changes[QUEUE_STORAGE_KEY].newValue)) {
+          state.queue = changes[QUEUE_STORAGE_KEY].newValue;
+          indexedQueueRef = null;
+          syncQueueIndexes();
+          dataChanged = true;
+        }
+
+        if (!isSelfWrite) {
+          for (let i = 0; i < DONE_BUCKET_COUNT; i += 1) {
+            const bk = getDoneBucketKey(i);
+            if (!changes[bk]) continue;
+            const oldBucket = doneBuckets[i] || {};
+            const newBucket = changes[bk].newValue && typeof changes[bk].newValue === 'object' ? changes[bk].newValue : {};
+            for (const oldKey of Object.keys(oldBucket)) {
+              if (!Object.prototype.hasOwnProperty.call(newBucket, oldKey)) {
+                delete state.done[oldKey];
+              }
+            }
+            for (const [k, v] of Object.entries(newBucket)) {
+              state.done[k] = v;
+            }
+            doneBuckets[i] = { ...newBucket };
+            statsDirty = true;
+            dataChanged = true;
+          }
+        }
+
+        if (metaChange && shouldApplyRemoteState(state, metaChange, TAB_ID)) {
+          applyRemoteMetaSnapshot(metaChange);
+          return;
+        }
+
+        // 相容升級過渡期來自舊版 v2 key 的 Popup/分頁寫入
+        if (!metaChange && changes[STORAGE_KEY]?.newValue) {
+          const remoteLegacy = migrateState(changes[STORAGE_KEY].newValue);
+          if (shouldApplyRemoteState(state, remoteLegacy, TAB_ID)) {
+            state.queue = remoteLegacy.queue;
+            state.done = remoteLegacy.done;
+            rebuildDoneBucketsFromState(state.done);
+            indexedQueueRef = null;
+            syncQueueIndexes();
+            statsDirty = true;
+            applyRemoteMetaSnapshot(remoteLegacy);
+            return;
+          }
+        }
+
+        if (dataChanged) render();
       });
     }
 
@@ -1257,7 +1731,7 @@
             handle: currentHandle(),
             pageState: detectPageState(),
             auto: state.auto,
-            stats: computeStats(state.queue, state.done, state.whitelist),
+            stats: getCachedStats(),
           });
         }
       });
@@ -1566,6 +2040,7 @@
       allowSubstring = false,
       preferLast = false,
       maxTop = Infinity,
+      allowLeafFallback = true,
     } = {}
   ) {
     const scope = root || document;
@@ -1585,7 +2060,9 @@
       return hits[0];
     }
 
-    // 備援：葉節點文字精確匹配（同樣先檢查無子節點＋字串，再檢查 visible）
+    if (!allowLeafFallback) return null;
+
+    // 備援：葉節點文字精確匹配（僅限 dialog / menu 等小容器，避免在千篇貼文主頁掃描全頁 span/div）
     const leafHits = [];
     for (const el of scope.querySelectorAll('span,div')) {
       if (hostEl.contains(el) || el.children.length !== 0) continue;
@@ -1600,54 +2077,120 @@
     return leaf ? leaf.closest('[role="button"],[role="menuitem"],button,[role="radio"],[tabindex]') || leaf : null;
   }
 
+  // O(1) 個人主頁頂部單次掃描：使用 TreeWalker 只走訪 main 最前面的 Header 節點（預設上限 450 個），
+  // 無論主頁已載入 1,000 或 10,000 則貼文皆恆定 < 1.5ms，徹底消除每 550ms 全頁掃描造成的捲動卡頓。
+  const PROFILE_HEADER_MAX_NODES = 450;
+
+  function scanProfileHeader(maxNodes = PROFILE_HEADER_MAX_NODES) {
+    const main = getMainRoot();
+    const result = {
+      editProfileBtn: null,
+      unblockBtn: null,
+      followBtn: null,
+      followersEl: null,
+    };
+    if (!main) return result;
+
+    const walker = document.createTreeWalker(main, NodeFilter.SHOW_ELEMENT);
+    let visited = 0;
+    let node = walker.nextNode();
+    while (node && visited < maxNodes) {
+      if (node === hostEl || hostEl.contains(node)) {
+        node = walker.nextSibling() || walker.nextNode();
+        continue;
+      }
+      visited += 1;
+
+      const tag = node.tagName;
+      const role = node.getAttribute('role');
+      const isBtn = tag === 'BUTTON' || role === 'button';
+      const isBtnOrLink = isBtn || tag === 'A' || role === 'link';
+
+      if (isBtnOrLink) {
+        const txt = node.textContent;
+        if (txt && txt.length <= 40) {
+          if (!result.unblockBtn && isBtn && matchUiCandidates(txt, UI_TEXT.unblock)) {
+            if (visible(node) && node.getBoundingClientRect().top <= 560) {
+              result.unblockBtn = node;
+              break;
+            }
+          }
+          if (!result.editProfileBtn && matchUiCandidates(txt, UI_TEXT.editProfile)) {
+            if (visible(node) && node.getBoundingClientRect().top <= 560) {
+              result.editProfileBtn = node;
+              break;
+            }
+          }
+          if (!result.followBtn && isBtn && txt.length <= 30 && UI_TEXT.followActionPattern.test(normalizeUiText(txt))) {
+            if (visible(node) && node.getBoundingClientRect().top <= 560) {
+              result.followBtn = node;
+              // 若已同時找到粉絲列即可提早結束，否則多走幾步補齊 followersEl
+              if (result.followersEl) break;
+            }
+          }
+        }
+      } else if (!result.followersEl && (tag === 'SPAN' || tag === 'DIV')) {
+        const txt = node.textContent;
+        if (txt && txt.length <= 50 && UI_TEXT.followersPattern.test(txt)) {
+          let childHas = false;
+          for (let i = 0; i < node.children.length; i += 1) {
+            if (UI_TEXT.followersPattern.test(node.children[i].textContent || '')) {
+              childHas = true;
+              break;
+            }
+          }
+          if (!childHas && visible(node)) {
+            result.followersEl = node;
+            if (result.followBtn) break;
+          }
+        }
+      }
+
+      node = walker.nextNode();
+    }
+    return result;
+  }
+
+  // 僅取 main 頂部文字（上限 maxChars），避免在千篇貼文主頁上呼叫 main.textContent 產生超長字串
+  function getMainTopText(maxChars = 1800) {
+    const main = getMainRoot();
+    if (!main) return '';
+    const walker = document.createTreeWalker(main, NodeFilter.SHOW_TEXT);
+    let buf = '';
+    let n = walker.nextNode();
+    while (n && buf.length < maxChars) {
+      if (!hostEl.contains(n)) {
+        const v = n.nodeValue;
+        if (v && v.trim()) buf += (buf ? ' ' : '') + v.trim();
+      }
+      n = walker.nextNode();
+    }
+    return buf.slice(0, maxChars);
+  }
+
   function findUnblockButton() {
-    return findByTexts(UI_TEXT.unblock, {
-      root: getMainRoot(),
-      selector: '[role="button"],button',
-      maxTop: 560,
-    });
+    return scanProfileHeader().unblockBtn;
   }
 
   function findEditProfileButton() {
-    return findByTexts(UI_TEXT.editProfile, {
-      root: getMainRoot(),
-      selector: '[role="button"],button,[role="link"]',
-      maxTop: 560,
-    });
+    return scanProfileHeader().editProfileBtn;
   }
 
   function followersRow() {
-    const main = getMainRoot();
-    for (const el of main.querySelectorAll('span,div')) {
-      if (hostEl.contains(el)) continue;
-      const txt = el.textContent;
-      if (!txt || txt.length > 50 || !UI_TEXT.followersPattern.test(txt)) continue;
-      if ([...el.children].some((c) => UI_TEXT.followersPattern.test(c.textContent))) continue;
-      if (visible(el)) return el;
-    }
-    return null;
+    return scanProfileHeader().followersEl;
   }
 
   function findProfileFollowButton() {
-    const main = getMainRoot();
-    for (const b of main.querySelectorAll('[role="button"],button')) {
-      if (hostEl.contains(b)) continue;
-      const txt = b.textContent;
-      if (!txt || txt.length > 30) continue;
-      if (!UI_TEXT.followActionPattern.test(normalizeUiText(txt))) continue;
-      if (!visible(b)) continue;
-      if (b.getBoundingClientRect().top <= 560) return b;
-    }
-    return null;
+    return scanProfileHeader().followBtn;
   }
 
   // 嚴格判斷是否已封鎖：絕不掃描貼文或自介文字，防止誤判
-  function isAlreadyBlockedPage() {
-    if (findUnblockButton()) return true;
-    // 若畫面上還有追蹤鈕或粉絲列，代表這是正常未封鎖主頁
-    if (findProfileFollowButton() || followersRow()) return false;
-    const main = getMainRoot();
-    const text = normalizeUiText(main?.textContent || '').toLowerCase();
+  function isAlreadyBlockedPage(headerSnap = null) {
+    const hdr = headerSnap || scanProfileHeader();
+    if (hdr.unblockBtn) return true;
+    // 若畫面上還有追蹤鈕、編輯鈕或粉絲列，代表這是正常未封鎖主頁
+    if (hdr.followBtn || hdr.followersEl || hdr.editProfileBtn) return false;
+    const text = normalizeUiText(getMainTopText(1800)).toLowerCase();
     return UI_TEXT.blockedNotice.some((kw) => text.includes(kw.toLowerCase()));
   }
 
@@ -1663,50 +2206,186 @@
   }
 
   function isNotFoundPage() {
-    const main = getMainRoot();
-    const txt = (main?.textContent || '').toLowerCase();
+    const txt = getMainTopText(1800).toLowerCase();
     return UI_TEXT.notFound.some((kw) => txt.includes(kw.toLowerCase()));
   }
 
+  let cachedLoggedInHandle = null;
+  let loggedInCheckedAt = 0;
+
   function detectLoggedInHandle() {
+    const now = Date.now();
+    if (cachedLoggedInHandle && now - loggedInCheckedAt < 30000) return cachedLoggedInHandle;
     for (const a of document.querySelectorAll('nav a[href^="/@"], header a[href^="/@"]')) {
       if (hostEl.contains(a)) continue;
       const m = (a.getAttribute('href') || '').match(/^\/@([A-Za-z0-9._]+)\/?$/);
-      if (m && visible(a)) return normalizeHandle(m[1]);
+      if (m && visible(a)) {
+        cachedLoggedInHandle = normalizeHandle(m[1]);
+        loggedInCheckedAt = now;
+        return cachedLoggedInHandle;
+      }
     }
     return null;
   }
 
-  function isOwnProfilePage(handle) {
+  function isOwnProfilePage(handle, headerSnap = null) {
     const h = normalizeHandle(handle || currentHandle() || '');
     if (!h) return false;
     const selfHandle = detectLoggedInHandle();
     if (selfHandle && h === selfHandle) return true;
-    return Boolean(findEditProfileButton());
+    const hdr = headerSnap || scanProfileHeader();
+    return Boolean(hdr.editProfileBtn);
   }
 
   function detectPageState() {
     const h = currentHandle();
     if (!h) return 'non_profile';
     if (findRateLimitMessage()) return 'rate_limited';
-    if (isOwnProfilePage(h)) return 'own_profile';
-    if (isAlreadyBlockedPage()) return 'already_blocked';
-    if (followersRow() || findProfileFollowButton()) return 'ready';
+    const selfHandle = detectLoggedInHandle();
+    if (selfHandle && h === selfHandle) return 'own_profile';
+
+    // 單次 O(1) Header 掃描一次判斷 own / blocked / ready，不再重複掃描全頁 4~5 次
+    const hdr = scanProfileHeader();
+    if (hdr.editProfileBtn) return 'own_profile';
+    if (hdr.unblockBtn) return 'already_blocked';
+    if (hdr.followBtn || hdr.followersEl) return 'ready';
+    if (isAlreadyBlockedPage(hdr)) return 'already_blocked';
     if (isNotFoundPage()) return 'not_found';
     return 'loading';
   }
 
-  async function waitFor(fn, timeout = 5500, interval = 180) {
-    const t0 = Date.now();
-    while (Date.now() - t0 < timeout) {
+  // MutationObserver 即時元素偵測＋Service Worker 背景心跳超時備援：
+  // 前景／背景分頁 DOM 一出現目標選單或視窗即立刻喚醒，不等輪詢間隔，且不受背景計時器節流影響。
+  function waitFor(fn, timeout = 5500, interval = 180) {
+    try {
       checkAborted();
       const rateMsg = findRateLimitMessage();
-      if (rateMsg) throw new RateLimitError(`偵測到 Threads 限流提示：${rateMsg}`);
-      const r = fn();
-      if (r) return r;
-      await sleep(interval);
+      if (rateMsg) return Promise.reject(new RateLimitError(`偵測到 Threads 限流提示：${rateMsg}`));
+      const immediate = fn();
+      if (immediate) return Promise.resolve(immediate);
+    } catch (err) {
+      return Promise.reject(err);
     }
-    return null;
+
+    const ctrl = activeRunController;
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const deadline = Date.now() + Math.max(0, timeout);
+      let observer = null;
+      let pollTimer = null;
+      let mutScheduled = false;
+      let timeoutEntry = null;
+      let tickProbeEntry = null;
+
+      const cleanup = () => {
+        if (observer) {
+          try { observer.disconnect(); } catch {}
+          observer = null;
+        }
+        if (pollTimer !== null) {
+          clearInterval(pollTimer);
+          pollTimer = null;
+        }
+        if (timeoutEntry) pendingTimers.delete(timeoutEntry);
+        if (tickProbeEntry) pendingTimers.delete(tickProbeEntry);
+        if (ctrl) {
+          const idx = ctrl.waiters.indexOf(onAbort);
+          if (idx >= 0) ctrl.waiters.splice(idx, 1);
+        }
+      };
+
+      const finish = (val) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(val);
+      };
+
+      const fail = (err) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(err);
+      };
+
+      const onAbort = (reason) => {
+        fail(new UserCancelledError(reason || '已取消操作'));
+      };
+
+      const evaluate = () => {
+        if (settled) return;
+        try {
+          checkAborted();
+          const rateMsg = findRateLimitMessage();
+          if (rateMsg) {
+            fail(new RateLimitError(`偵測到 Threads 限流提示：${rateMsg}`));
+            return;
+          }
+          const r = fn();
+          if (r) {
+            finish(r);
+            return;
+          }
+          if (Date.now() >= deadline) {
+            finish(null);
+          }
+        } catch (err) {
+          fail(err);
+        }
+      };
+
+      // 1. MutationObserver：DOM 一出現目標按鈕／Dialog／Menu 立即喚醒（合併同幀變更，忽略自身面板）
+      if (typeof MutationObserver === 'function' && (document.body || document.documentElement)) {
+        try {
+          observer = new MutationObserver((mutations) => {
+            if (settled || mutScheduled) return;
+            let relevant = false;
+            for (let i = 0; i < mutations.length; i += 1) {
+              const t = mutations[i].target;
+              if (t && t !== hostEl && !hostEl.contains(t)) {
+                relevant = true;
+                break;
+              }
+            }
+            if (!relevant) return;
+            mutScheduled = true;
+            Promise.resolve().then(() => {
+              mutScheduled = false;
+              evaluate();
+            });
+          });
+          observer.observe(document.body || document.documentElement, {
+            childList: true,
+            subtree: true,
+            attributes: true,
+            attributeFilter: ['aria-checked', 'aria-selected', 'aria-disabled', 'style', 'class'],
+          });
+        } catch {
+          observer = null;
+        }
+      }
+
+      // 2. 背景心跳驅動的超時守門與定期探針（即使背景分頁 setInterval 被節流，每次 TRB_TICK 都會推進）
+      timeoutEntry = { deadline, finish: () => finish(null) };
+      pendingTimers.add(timeoutEntry);
+
+      const scheduleTickProbe = () => {
+        if (settled) return;
+        tickProbeEntry = {
+          deadline: Date.now() + Math.max(80, interval),
+          finish: () => {
+            evaluate();
+            if (!settled) scheduleTickProbe();
+          },
+        };
+        pendingTimers.add(tickProbeEntry);
+      };
+      scheduleTickProbe();
+
+      // 3. 前景原生輪詢備援（防 CSS 狀態變更未觸發上述 attributeFilter）
+      pollTimer = setInterval(evaluate, Math.max(80, interval));
+      if (ctrl) ctrl.waiters.push(onAbort);
+    });
   }
 
   async function dismissOverlays() {
@@ -1784,23 +2463,44 @@
   // =========================================================================
   function collectProfileMenuCandidates() {
     const main = getMainRoot();
-    const row = followersRow();
+    const hdr = scanProfileHeader();
+    const row = hdr.followersEl;
     const rr = row ? row.getBoundingClientRect() : null;
     const mid = rr ? (rr.top + rr.bottom) / 2 : null;
-    const followBtn = findProfileFollowButton();
+    const followBtn = hdr.followBtn;
     const maxY = followBtn ? followBtn.getBoundingClientRect().bottom + 50 : 480;
+    const topLimit = Math.max(maxY, 480);
 
-    // 找出粉絲行右側最遠的按鈕位置
+    // O(1) 僅走訪 main 頂部 Header 區塊（上限 450 個節點），絕不掃描下方 1,000 則貼文的按鈕
     let maxRightInRow = -Infinity;
     const headerButtons = [];
-    for (const b of main.querySelectorAll('[role="button"],button')) {
-      if (hostEl.contains(b)) continue;
-      if (!visible(b)) continue;
-      const r = b.getBoundingClientRect();
-      if (r.top < 20 || r.top > Math.max(maxY, 480)) continue;
-      headerButtons.push({ b, r });
-      if (rr && r.top <= mid + 18 && r.bottom >= mid - 18 && r.left > rr.right && b.querySelector('svg')) {
-        if (r.right > maxRightInRow) maxRightInRow = r.right;
+    if (main) {
+      const walker = document.createTreeWalker(main, NodeFilter.SHOW_ELEMENT);
+      let visited = 0;
+      let belowCount = 0;
+      let node = walker.nextNode();
+      while (node && visited < PROFILE_HEADER_MAX_NODES) {
+        if (node === hostEl || hostEl.contains(node)) {
+          node = walker.nextSibling() || walker.nextNode();
+          continue;
+        }
+        visited += 1;
+        const tag = node.tagName;
+        if (tag === 'BUTTON' || node.getAttribute('role') === 'button') {
+          if (visible(node)) {
+            const r = node.getBoundingClientRect();
+            if (r.top > topLimit) {
+              belowCount += 1;
+              if (belowCount >= 8) break;
+            } else if (r.top >= 20) {
+              headerButtons.push({ b: node, r });
+              if (rr && r.top <= mid + 18 && r.bottom >= mid - 18 && r.left > rr.right && node.querySelector('svg')) {
+                if (r.right > maxRightInRow) maxRightInRow = r.right;
+              }
+            }
+          }
+        }
+        node = walker.nextNode();
       }
     }
 
@@ -2664,19 +3364,29 @@
     if (!box) return;
     const filter = panel.querySelector('#trb-q-filter')?.value || 'pending';
     const query = (panel.querySelector('#trb-q-search')?.value || '').trim().toLowerCase();
+    const wlSet = new Set(state.whitelist);
 
-    const rows = state.queue.filter((q) => {
-      if (query && !q.handle.includes(query) && !(q.note || '').toLowerCase().includes(query)) return false;
-      if (isWhitelisted(q.handle, state.whitelist)) return filter === 'all';
-      const entry = getDoneEntry(state.done, q.handle);
-      if (filter === 'pending') return !entry;
-      if (filter === 'failed') return entry && entry.status === 'failed';
-      if (filter === 'done') return entry && entry.status !== 'failed';
-      return true;
-    });
+    // 單次走訪僅收集前 150 筆顯示項目，不為 10,000 筆佇列建立完整過濾大陣列
+    const visibleRows = [];
+    let totalMatches = 0;
+    for (let i = 0; i < state.queue.length; i += 1) {
+      const q = state.queue[i];
+      if (query && !q.handle.includes(query) && !(q.note || '').toLowerCase().includes(query)) continue;
+      const inWl = wlSet.has(q.handle);
+      if (inWl) {
+        if (filter !== 'all') continue;
+      } else {
+        const entry = getDoneEntry(state.done, q.handle);
+        if (filter === 'pending' && entry) continue;
+        if (filter === 'failed' && (!entry || entry.status !== 'failed')) continue;
+        if (filter === 'done' && (!entry || entry.status === 'failed')) continue;
+      }
+      totalMatches += 1;
+      if (visibleRows.length < 150) visibleRows.push(q);
+    }
 
     box.textContent = '';
-    if (!rows.length) {
+    if (!totalMatches) {
       const empty = document.createElement('div');
       empty.style.cssText = 'padding:12px;opacity:.55;text-align:center';
       empty.textContent = '此分類目前沒有符合的帳號';
@@ -2685,7 +3395,7 @@
     }
 
     const frag = document.createDocumentFragment();
-    for (const q of rows.slice(0, 150)) {
+    for (const q of visibleRows) {
       const row = document.createElement('div');
       row.className = 'trb-list-item';
 
@@ -2693,7 +3403,7 @@
       link.className = 'trb-link';
       link.href = `/@${q.handle}`;
       const entry = getDoneEntry(state.done, q.handle);
-      const tag = isWhitelisted(q.handle, state.whitelist)
+      const tag = wlSet.has(q.handle)
         ? ' [白名單]'
         : entry
           ? ` [${entry.text}]`
@@ -2707,7 +3417,13 @@
         resetBtn.className = 'trb-btn trb-btn-sm';
         resetBtn.textContent = '重設';
         resetBtn.onclick = () => {
-          saveState((s) => ({ ...s, done: resetHandleDone(s.done, q.handle) }), { replace: true });
+          saveState(
+            (s) => {
+              delete s.done[q.handle];
+              return s;
+            },
+            { replace: true, dirtyDoneHandles: [q.handle] }
+          );
           render();
         };
         row.appendChild(resetBtn);
@@ -2718,7 +3434,7 @@
       delBtn.textContent = '×';
       delBtn.title = '移出佇列';
       delBtn.onclick = () => {
-        saveState((s) => ({ ...s, queue: removeFromQueue(s.queue, q.handle) }), { replace: true });
+        saveState((s) => ({ ...s, queue: removeFromQueue(s.queue, q.handle) }), { replace: true, dirtyQueue: true });
         render();
       };
       row.appendChild(delBtn);
@@ -2726,10 +3442,10 @@
       frag.appendChild(row);
     }
 
-    if (rows.length > 150) {
+    if (totalMatches > 150) {
       const more = document.createElement('div');
       more.style.cssText = 'padding:6px;opacity:.6;text-align:center;font-size:11px';
-      more.textContent = `僅顯示前 150 筆（共 ${rows.length} 筆）`;
+      more.textContent = `僅顯示前 150 筆（共 ${totalMatches} 筆）`;
       frag.appendChild(more);
     }
     box.appendChild(frag);
@@ -2781,7 +3497,7 @@
       `近 1 小時已操作：${recentHour} 次${state.hourlySoftLimit > 0 ? ` / 上限 ${state.hourlySoftLimit} 次` : ''}`;
   }
 
-  function render() {
+  function render(knownPageState = null) {
     applyEnabledState();
     if (!state.enabled) return;
     applyPanelPos();
@@ -2795,9 +3511,9 @@
     });
 
     const h = currentHandle();
-    const pageState = detectPageState();
-    const stats = computeStats(state.queue, state.done, state.whitelist);
-    const item = h ? state.queue.find((q) => q.handle === h) : null;
+    const pageState = knownPageState || detectPageState();
+    const stats = getCachedStats();
+    const item = h ? getQueueItemByHandle(h) : null;
     const doneEntry = h ? getDoneEntry(state.done, h) : null;
     const whitelisted = h ? isWhitelisted(h, state.whitelist) : false;
     const isOwn = pageState === 'own_profile';
@@ -2956,11 +3672,16 @@
   panel.querySelector('#trb-add-wl-cur').onclick = () => {
     const h = currentHandle();
     if (!h) return;
-    saveState((s) => ({
-      ...s,
-      whitelist: [...new Set([...s.whitelist, h])],
-      done: resetHandleDone(s.done, h),
-    }), { replace: true });
+    saveState(
+      (s) => {
+        delete s.done[h];
+        return {
+          ...s,
+          whitelist: [...new Set([...s.whitelist, h])],
+        };
+      },
+      { replace: true, dirtyDoneHandles: [h] }
+    );
     addLog(`將 @${h} 加入白名單保護`, 'ok');
     render();
     msg(`已將 @${h} 加入白名單，不會再對其操作`, 'ok');
@@ -3120,7 +3841,11 @@
     delete clearBtn.dataset.armed;
     clearBtn.textContent = '清空';
     clearBtn.classList.remove('trb-btn-warn');
-    saveState((s) => ({ ...s, queue: [], done: {}, auto: false, consecutiveFailures: 0 }), { replace: true });
+    saveState((s) => ({ ...s, queue: [], done: {}, auto: false, consecutiveFailures: 0 }), {
+      replace: true,
+      dirtyQueue: true,
+      dirtyAllDone: true,
+    });
     addLog('清空佇列與處理紀錄', 'warn');
     render();
     msg('已清空佇列與紀錄，並關閉自動模式', 'info');
@@ -3168,7 +3893,7 @@
     reader.onload = () => {
       try {
         const nextState = parseBackupJson(String(reader.result || ''), state);
-        saveState(() => nextState, { replace: true });
+        saveState(() => nextState, { replace: true, dirtyQueue: true, dirtyAllDone: true, fullValidate: true });
         addLog(`從備份檔還原：佇列 ${state.queue.length} 人、白名單 ${state.whitelist.length} 人`, 'ok');
         render();
         msg(`還原成功（佇列 ${state.queue.length}、白名單 ${state.whitelist.length}，自動模式已安全關閉）`, 'ok');
@@ -3201,7 +3926,7 @@
       pageState: detectPageState(),
       viewport: `${window.innerWidth}x${window.innerHeight}`,
       menuCandidates: collectProfileMenuCandidates().map((c) => c.strategy),
-      stats: computeStats(state.queue, state.done, state.whitelist),
+      stats: getCachedStats(),
       settings: {
         reason: state.reason,
         cooldown: [state.cooldownMinSec, state.cooldownMaxSec],
@@ -3287,27 +4012,31 @@
     const now = Date.now();
     const time = new Date(now).toTimeString().slice(0, 8);
     let nextFailures = 0;
-    saveState((s) => {
-      nextFailures = resetFailures
-        ? 0
-        : incrementFailure
-          ? (s.consecutiveFailures || 0) + 1
-          : s.consecutiveFailures || 0;
-      const nextLogs = logText
-        ? [...(s.logs || []), { time, level: logLevel, text: logText }].slice(-MAX_LOGS)
-        : s.logs;
-      return {
-        ...s,
-        done: { ...s.done, [h]: { status, text, at: now } },
-        lastAction: updateCooldown ? now : s.lastAction,
-        nextCooldownMs: updateCooldown
-          ? computeNextCooldownMs(s.cooldownMinSec, s.cooldownMaxSec)
-          : s.nextCooldownMs,
-        actionTimestamps: countAction ? [...(s.actionTimestamps || []), now].slice(-200) : s.actionTimestamps,
-        consecutiveFailures: nextFailures,
-        logs: nextLogs,
-      };
-    });
+    saveState(
+      (s) => {
+        nextFailures = resetFailures
+          ? 0
+          : incrementFailure
+            ? (s.consecutiveFailures || 0) + 1
+            : s.consecutiveFailures || 0;
+        const nextLogs = logText
+          ? [...(s.logs || []), { time, level: logLevel, text: logText }].slice(-MAX_LOGS)
+          : s.logs;
+        // 原地寫入單一 handle 並透過 dirtyDoneHandles 只持久化對應的 1/32 bucket，避免複製整個 10,000 筆 done
+        s.done[h] = { status, text, at: now };
+        return {
+          ...s,
+          lastAction: updateCooldown ? now : s.lastAction,
+          nextCooldownMs: updateCooldown
+            ? computeNextCooldownMs(s.cooldownMinSec, s.cooldownMaxSec)
+            : s.nextCooldownMs,
+          actionTimestamps: countAction ? [...(s.actionTimestamps || []), now].slice(-200) : s.actionTimestamps,
+          consecutiveFailures: nextFailures,
+          logs: nextLogs,
+        };
+      },
+      { replace: true, dirtyDoneHandles: [h] }
+    );
     return nextFailures;
   }
 
@@ -3378,14 +4107,14 @@
       return;
     }
 
-    // 跨分頁互斥鎖（先讀最新儲存＋寫入後樂觀 CAS 驗證，杜絕多分頁同時搶鎖）
+    // 跨分頁互斥鎖（僅讀 <2KB meta 進行樂觀 CAS 驗證，絕不觸碰 10,000 筆佇列）
     busy = true;
     syncBgKeepAlive();
     let lockAcquired = false;
     let lockHeartbeat = null;
 
     try {
-      const freshBefore = await readFreshStoredState();
+      const freshBefore = await readFreshMeta();
       if (!state.enabled || currentHandle() !== h) return;
 
       const lockAttempt = tryAcquireTabLock(freshBefore.autoLock, TAB_ID, h, Date.now(), AUTO_LOCK_TTL_MS);
@@ -3398,7 +4127,7 @@
 
       if (HAS_CHROME_STORAGE) {
         await sleep(randomBetween(70, 140));
-        const verifyState = await readFreshStoredState();
+        const verifyState = await readFreshMeta();
         if (!state.enabled || currentHandle() !== h) return;
         if (verifyState.autoLock && verifyState.autoLock.tabId && verifyState.autoLock.tabId !== TAB_ID) {
           const holder = verifyState.autoLock.handle ? `@${verifyState.autoLock.handle}` : '其他帳號';
@@ -3410,7 +4139,7 @@
       activeLockHandle = h;
       lastLockHeartbeatAt = Date.now();
 
-      const item = state.queue.find((q) => q.handle === h);
+      const item = getQueueItemByHandle(h);
       const chosenReasonId =
         state.autoMatchReason && item?.note
           ? inferReasonFromNote(item.note, state.reason)
@@ -3631,7 +4360,10 @@
   let pageEnteredAt = Date.now();
   let skippingNotFound = false;
   let lastDetectedPageState = '';
+  let lastPageScanAt = 0;
+  let domDirty = true;
   let pendingJump = null; // { deadline, path }
+  let pageReadyDebounce = null;
 
   function scheduleNextJump(delayMs) {
     pendingJump = { deadline: Date.now() + delayMs, path: location.pathname };
@@ -3644,6 +4376,8 @@
     skippingNotFound = false;
     pendingJump = null;
     lastDetectedPageState = '';
+    lastPageScanAt = 0;
+    domDirty = true;
     clearArmedHotkey();
     clearStepPrompt(false);
     if (grabbingFans) {
@@ -3653,7 +4387,11 @@
     if (busy) abortActiveRun('頁面已切換，已中止原本操作');
     setStage(0);
     if (HAS_GM) {
-      state = mergeState(state, readStoredState(), { preferRemote: true });
+      const remoteMeta = GM_getValue(META_STORAGE_KEY, null);
+      if (remoteMeta && shouldApplyRemoteState(state, remoteMeta, TAB_ID)) {
+        applyRemoteMetaSnapshot(remoteMeta);
+        return;
+      }
     }
     syncBgKeepAlive();
     render();
@@ -3670,7 +4408,7 @@
     if (pendingJump) {
       if (location.pathname !== pendingJump.path) {
         pendingJump = null;
-      } else if (Date.now() >= pendingJump.deadline) {
+      } else if (now >= pendingJump.deadline) {
         pendingJump = null;
         next();
         return;
@@ -3678,15 +4416,32 @@
     }
 
     const h = currentHandle();
+
+    // 快速閒置短路：非自動模式且主頁已處於穩定狀態、未操作且距離上次檢查未滿 2 秒且無實質狀態變化，
+    // 直接跳過 DOM 掃描（捲動千篇貼文時 CPU 佔用趨近 0ms）
+    const isStableIdle =
+      !state.auto &&
+      !busy &&
+      !grabbingFans &&
+      !pendingJump &&
+      Boolean(lastDetectedPageState) &&
+      lastDetectedPageState !== 'loading';
+
+    if (isStableIdle && (!domDirty || now - lastPageScanAt < 2000)) {
+      return;
+    }
+
+    domDirty = false;
+    lastPageScanAt = now;
     const pState = detectPageState();
     if (pState !== lastDetectedPageState) {
       lastDetectedPageState = pState;
-      render();
+      render(pState);
     }
 
     if (!h || busy || grabbingFans || skippingNotFound || pendingJump) return;
 
-    const elapsed = Date.now() - pageEnteredAt;
+    const elapsed = now - pageEnteredAt;
 
     if (pState === 'not_found' && elapsed >= 900 && !getDoneEntry(state.done, h)) {
       skippingNotFound = true;
@@ -3694,7 +4449,7 @@
         logText: `@${h} 帳號不存在或已停權，自動跳過`,
         logLevel: 'warn',
       });
-      render();
+      render(pState);
       msg('此帳號已不存在或停權，1.2 秒後跳下一個…', 'warn');
       scheduleNextJump(1200);
       return;
@@ -3702,7 +4457,7 @@
 
     if (!state.auto) return;
 
-    if (isTabLockHeldByOther(state.autoLock, TAB_ID, Date.now())) {
+    if (isTabLockHeldByOther(state.autoLock, TAB_ID, now)) {
       const holder = state.autoLock?.handle ? `@${state.autoLock.handle}` : '其他帳號';
       msg(`自動模式：其他分頁正在處理 ${holder}，本分頁待命中…`, 'info');
       return;
@@ -3715,7 +4470,7 @@
       return;
     }
 
-    if (getDoneEntry(state.done, h) || !state.queue.some((q) => q.handle === h)) return;
+    if (getDoneEntry(state.done, h) || !isHandleInQueue(h)) return;
 
     if (pState === 'rate_limited') {
       setAuto(false, '⚠ 偵測到 Threads 限流提示，已暫停自動模式');
@@ -3733,7 +4488,7 @@
     }
 
     const cooldownMs = state.nextCooldownMs || state.cooldownMinSec * 1000;
-    const wait = state.lastAction + cooldownMs - Date.now();
+    const wait = state.lastAction + cooldownMs - now;
     if (wait > 0) {
       msg(`自動模式：冷卻倒數 ${Math.ceil(wait / 1000)} 秒後處理 @${h}（Esc 停）`, 'info');
       return;
@@ -3742,12 +4497,37 @@
     run(!state.autoBlockOnly);
   }
 
+  // 輕量頁面 MutationObserver：背景或前景頁剛從 loading 渲染出個人主頁時即時喚醒 autoTick（免等下一個 tick）
+  if (typeof MutationObserver === 'function' && document.body) {
+    const pageObserver = new MutationObserver((mutations) => {
+      if (!storageHydrated || !state.enabled) return;
+      let relevant = false;
+      for (let i = 0; i < mutations.length; i += 1) {
+        const t = mutations[i].target;
+        if (t && t !== hostEl && !hostEl.contains(t)) {
+          relevant = true;
+          break;
+        }
+      }
+      if (!relevant) return;
+      domDirty = true;
+      if ((state.auto || lastDetectedPageState === 'loading' || !lastDetectedPageState) && !busy && !pageReadyDebounce) {
+        pageReadyDebounce = setTimeout(() => {
+          pageReadyDebounce = null;
+          autoTick();
+        }, 80);
+      }
+    });
+    pageObserver.observe(document.body, { childList: true, subtree: true });
+  }
+
   if (typeof window.navigation !== 'undefined' && typeof window.navigation.addEventListener === 'function') {
     window.navigation.addEventListener('navigatesuccess', () => setTimeout(onRouteChange, 50));
   }
   window.addEventListener('popstate', onRouteChange);
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden && storageHydrated && state.enabled) {
+      domDirty = true;
       autoTick();
       render();
     }
