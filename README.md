@@ -22,16 +22,16 @@
 <a id="繁體中文"></a>
 ## 繁體中文
 
-全新設計的 Threads 網頁版封鎖與檢舉輔助瀏覽器擴充功能（**最新版本：`v2.4.0`**，Manifest V3，適用 Chrome / Edge / Brave，**預設為只封鎖模式**、**支援背景分頁不中斷持續執行**、**萬筆佇列低記憶體分片儲存**，需要時亦可一鍵檢舉＋封鎖）。
+全新設計的 Threads 網頁版封鎖與檢舉輔助瀏覽器擴充功能（**最新版本：`v2.4.1`**，Manifest V3，適用 Chrome / Edge / Brave，**預設為只封鎖模式**、**支援背景分頁不中斷持續執行**、**萬筆佇列低記憶體分片儲存**，需要時亦可一鍵檢舉＋封鎖）。
 
 > 本專案基於 [davidberger1210/threads-report-block](https://github.com/davidberger1210/threads-report-block)（MIT License）全面重構並獨立維護。
 
-### 📦 最新版本下載（`v2.4.0` — 下載 ZIP 後 30 秒完成安裝）
+### 📦 最新版本下載（`v2.4.1` — 下載 ZIP 後 30 秒完成安裝）
 
 | 項目 | 下載連結 | 說明 |
 |---|---|---|
 | **Chrome / Edge / Brave 擴充功能（永遠最新）** | 👉 **[下載 threads-report-block-pro-extension.zip](https://github.com/chouhsinyo/threads-report-block-pro/releases/latest/download/threads-report-block-pro-extension.zip)** | 推薦：直接指向最新 Release ZIP |
-| **指定版本 `v2.4.0` 套件** | 👉 **[下載 threads-report-block-pro-v2.4.0.zip](https://github.com/chouhsinyo/threads-report-block-pro/releases/download/v2.4.0/threads-report-block-pro-v2.4.0.zip)** | 4 大效能、記憶體、背景執行與名單防誤封升級 |
+| **指定版本 `v2.4.1` 套件** | 👉 **[下載 threads-report-block-pro-v2.4.1.zip](https://github.com/chouhsinyo/threads-report-block-pro/releases/download/v2.4.1/threads-report-block-pro-v2.4.1.zip)** | 完整修正 N1～N6＋R3 共 7 項高／中風險審查項目 |
 | **所有歷史版本 & 審查報告** | 👉 **[GitHub Releases 發布頁面](https://github.com/chouhsinyo/threads-report-block-pro/releases)** ｜ **[審查報告與修正紀錄](./docs/CODE_REVIEW_AND_FIXES.md)** | 含完整中英文審查報告與驗證過程 |
 
 **30 秒載入步驟**：
@@ -44,14 +44,14 @@
 
 ---
 
-### 🚀 `v2.4.0` 效能、記憶體、背景執行與名單防誤封重大升級
+### 🚀 `v2.4.1` 深度審查補強與效能／記憶體升級摘要
 
 完整中英文審查報告與技術細節請見 👉 **[docs/CODE_REVIEW_AND_FIXES.md](./docs/CODE_REVIEW_AND_FIXES.md)**：
 
-- **匯入名單防英文句子誤判為帳號**：修復 `parseList()` 裸帳號解析漏洞——不再把 `This is spam`、`Accounts to block:`、`Accounts:`、`Note: ...`、CSV 表頭（`handle,url,note,...`）或網域／檔名（`example.com`、`list.csv`）誤抽成 `@this`、`@accounts` 而開自動封鎖誤封無辜帳號；明確帶 `@` 或網址仍 100% 保留。
-- **消除每 550ms 全頁掃描捲動卡頓（O(N) → O(1)）**：主頁偵測改以單次頂部 `TreeWalker`（上限 450 節點）取代 4～5 次全頁 `querySelectorAll('span,div')` 與整頁 `main.textContent` 拼接，並於閒置穩定狀態加入快速短路；即使主頁已載入 1,000+ 則貼文也能絲滑捲動。
-- **背景分頁持續執行再強化（Service Worker 計時＋`MutationObserver`＋跨跳頁防丟棄）**：`waitFor()` 與主頁就緒偵測改由 `MutationObserver` 即時喚醒（DOM 一出現立刻反應，零輪詢延遲），搭配 Service Worker `TRB_TICK` 心跳計時與跨跳頁 8 秒緩衝 `autoDiscardable: false` 保護，切走分頁超過 5 分鐘也不會因 Chrome 節流或記憶體節省模式中斷。
-- **1 萬筆佇列記憶體暴降（v3 分片儲存＋零全量重建）**：將單一巨型儲存 key 拆分為 `trb_pro_meta_v3`（< 3KB，內含 `statsCache`）、`trb_pro_queue_v3`（自動封鎖期間 0 次寫入）與 32 個 `trb_pro_done_b00..31` 雜湊分桶；單筆完成僅增量寫入 `< 25KB`（不再每次整包重建 10,000 筆資料），並自動遷移清除舊版巨型 key。
+- **主頁頂部偵測免疫深層 DOM 與 SVG（N1）**：`scanProfileHeader()` 與選單定位改為先掃 `main` 前 80 個按鈕，再用「跳過整棵 `<svg>` 子樹」的 `TreeWalker`（上限 2,500 非 SVG 節點＋高度抽樣早停），千篇貼文依然 O(1) 不卡頓，也絕不因 SVG `path` 過多漏判按鈕而連敗熔斷。
+- **跨分頁分桶安全合併與零遺失遷移（N2 / N4 / N6）**：32 個 `done` 分桶改為寫入前 Read-Modify-Write 合併（`mergeDoneBucket`）且全面跨分頁同步，多分頁寫入同桶不再互蓋；舊版 `v2` 資料遷移必須等待新分片確認寫入成功後才刪除舊 key，寫入失敗零資料遺失。
+- **名單解析精準兼顧防誤封與實用性（N3）**：持續攔截 `This is spam`、`Accounts to block:`、CSV 表頭與網域／檔名，同時完整支援 `spammer 洗版`（小寫帳號＋中文備註）與 `user1, user2, user3`（逗號／分號多帳號同行）。
+- **節流監聽與手動停權頁保護（N5 / R3）**：`waitFor()` 的 `MutationObserver` 加入 80ms leading+trailing 時間節流避免高頻重掃；手動瀏覽不在佇列中的已停權／不存在帳號絕不自動記錄或導走。
 
 ---
 
@@ -96,16 +96,16 @@
 <a id="english"></a>
 ## English
 
-**Threads Report & Block Pro** (**Latest: `v2.4.0`**) is a redesigned, high-reliability Manifest V3 browser extension for Threads web (`threads.com` / `threads.net`), compatible with Chrome, Edge, and Brave. **Defaults safely to Block-Only mode** (step confirmation OFF by default), **keeps running uninterrupted in background tabs**, and uses **v3 sharded low-memory storage** for 10,000+ account queues.
+**Threads Report & Block Pro** (**Latest: `v2.4.1`**) is a redesigned, high-reliability Manifest V3 browser extension for Threads web (`threads.com` / `threads.net`), compatible with Chrome, Edge, and Brave. **Defaults safely to Block-Only mode** (step confirmation OFF by default), **keeps running uninterrupted in background tabs**, and uses **v3 sharded low-memory storage** for 10,000+ account queues.
 
 > Forked & independently rewritten from [davidberger1210/threads-report-block](https://github.com/davidberger1210/threads-report-block) under the MIT License.
 
-### 📦 Latest Download (`v2.4.0` — 30-Second Unpacked ZIP Setup)
+### 📦 Latest Download (`v2.4.1` — 30-Second Unpacked ZIP Setup)
 
 | Package | Direct Download | Notes |
 |---|---|---|
 | **Chrome / Edge / Brave Extension (Always Latest)** | 👉 **[Download threads-report-block-pro-extension.zip](https://github.com/chouhsinyo/threads-report-block-pro/releases/latest/download/threads-report-block-pro-extension.zip)** | Recommended: always points to the latest release ZIP |
-| **Pinned `v2.4.0` Extension ZIP** | 👉 **[Download threads-report-block-pro-v2.4.0.zip](https://github.com/chouhsinyo/threads-report-block-pro/releases/download/v2.4.0/threads-report-block-pro-v2.4.0.zip)** | 4 major fixes: safe list parser, O(1) DOM scan, MutationObserver background engine & sharded storage |
+| **Pinned `v2.4.1` Extension ZIP** | 👉 **[Download threads-report-block-pro-v2.4.1.zip](https://github.com/chouhsinyo/threads-report-block-pro/releases/download/v2.4.1/threads-report-block-pro-v2.4.1.zip)** | Fixes all 7 Round-4 audit findings (N1–N6 + R3) |
 | **All Releases & Audit Report** | 👉 **[GitHub Releases](https://github.com/chouhsinyo/threads-report-block-pro/releases)** · **[Code Review & Fix Log](./docs/CODE_REVIEW_AND_FIXES.md)** | Full bilingual review report & verification details |
 
 **30-Second Steps**:
@@ -118,14 +118,14 @@
 
 ---
 
-### 🚀 `v2.4.0` Performance, Memory, Background & Safety Highlights
+### 🚀 `v2.4.1` Audit Hardening & Reliability Highlights
 
 See the full bilingual technical write-up and verification details in 👉 **[docs/CODE_REVIEW_AND_FIXES.md](./docs/CODE_REVIEW_AND_FIXES.md)**:
 
-- **No More Misblocking English Sentences**: Hardened `parseList()` so lines like `This is spam`, `Accounts to block:`, `Accounts:`, `Note: ...`, CSV headers (`handle,url,note,...`), domains (`example.com`), and filenames (`list.csv`) are never misparsed as `@this` or `@accounts`, while explicit `@handle` / URLs and structured bare handles (`bot_999 note`) keep working seamlessly.
-- **Eliminated 550ms Full-Page Scan Jank (O(N) → O(1))**: Replaced repeated full-page `querySelectorAll('span,div')` and full `main.textContent` scans with a single capped top-header `TreeWalker` (`<= 450` nodes) plus an idle short-circuit — keeping scrolling silky smooth even with 1,000+ loaded posts.
-- **Upgraded Background Execution (Service Worker Ticks + `MutationObserver` + Cross-Nav Discard Protection)**: `waitFor()` and profile-ready detection now react instantly via `MutationObserver`, backed by MV3 Service Worker `TRB_TICK` timing and an 8-second cross-navigation `autoDiscardable: false` grace window so Chrome Memory Saver never drops active background tabs.
-- **Slashed 10k-Queue Memory Footprint (v3 Sharded Storage)**: Split monolithic state into tiny `trb_pro_meta_v3` (< 3KB, with `statsCache` for instant Popup opening), cold `trb_pro_queue_v3` (zero writes during Auto Mode), and 32 hashed `trb_pro_done_b00..31` buckets — reducing per-account persistence from full 10k-item rebuilds to a single `< 25KB` incremental bucket write with automatic legacy migration.
+- **SVG & Deep-DOM Safe Header Detection (N1)**: `scanProfileHeader()` and menu candidate lookup now inspect the first 80 buttons/links directly before running an SVG-skipping `TreeWalker` (up to 2,500 non-SVG nodes with viewport-height early stop) — preventing false failures even on deeply nested React headers while staying O(1) on 1,000-post profiles.
+- **Conflict-Free Bucket Sync & Safe Migration (N2 / N4 / N6)**: All 32 `done` buckets perform Read-Modify-Write merging (`mergeDoneBucket`) across tabs without clobbering concurrent writes; legacy `v2` keys are deleted only after confirming new v3 sharded keys wrote successfully.
+- **Balanced Bare-Handle & Multi-Handle Parsing (N3)**: Keeps rejecting English sentences (`This is spam`, `Accounts to block:`), CSV headers, and domains while supporting lowercase handle + CJK notes (`spammer 洗版`) and comma/semicolon lists (`user1, user2, user3`).
+- **Throttled `waitFor` & Manual `not_found` Guard (N5 / R3)**: Added 80ms leading+trailing throttling to `waitFor()`'s `MutationObserver` to avoid rescanning on every DOM mutation; manually visiting an out-of-queue suspended account will never auto-record or redirect away.
 
 ---
 

@@ -725,5 +725,54 @@ test('pickNextHandle stays accurate and fast on 10,000-item queue', () => {
   assert.deepEqual(picked2, { handle: 'u_9998', remainingCount: 2, isCurrentOnly: false });
 });
 
+test('N3: parseList accepts lowercase handle + Chinese note and comma-separated bare handles while still rejecting English sentences & CSV headers', () => {
+  const input = [
+    'spammer 洗版',
+    'troll：惡意騷擾',
+    'user1, user2, user3',
+    'alice_1；bob_2、charlie_3',
+    'This is spam',
+    'Accounts to block:',
+    'Note: 這是詐騙名單',
+    'hello, world',
+    'handle,url,note,status,detail,processed_at',
+  ].join('\n');
+
+  const parsed = core.parseList(input);
+  assert.deepEqual(parsed, [
+    { handle: 'spammer', note: '洗版' },
+    { handle: 'troll', note: '惡意騷擾' },
+    { handle: 'user1', note: '' },
+    { handle: 'user2', note: '' },
+    { handle: 'user3', note: '' },
+    { handle: 'alice_1', note: '' },
+    { handle: 'bob_2', note: '' },
+    { handle: 'charlie_3', note: '' },
+  ]);
+});
+
+test('N2/N4: mergeDoneBucket merges concurrent same-bucket writes from different tabs without clobbering', () => {
+  // Tab A wrote user_a at t=1000; Tab B (with stale local bucket) writes user_b at t=1200 and deletes user_old
+  const remoteBucket = {
+    user_a: { status: 'done', text: '已封鎖', at: 1000 },
+    user_conflict: { status: 'done', text: '較新紀錄', at: 2000 },
+    user_old: { status: 'failed', text: '舊失敗', at: 500 },
+  };
+  const merged = core.mergeDoneBucket(
+    remoteBucket,
+    {
+      user_b: { status: 'done', text: '已封鎖', at: 1200 },
+      user_conflict: { status: 'failed', text: '較舊失敗', at: 1500 },
+    },
+    ['user_old']
+  );
+
+  assert.equal(merged.user_a.status, 'done');
+  assert.equal(merged.user_b.status, 'done');
+  assert.equal(merged.user_conflict.status, 'done'); // newer remote entry preserved
+  assert.equal(merged.user_old, undefined); // explicitly deleted entry removed
+});
+
+
 
 

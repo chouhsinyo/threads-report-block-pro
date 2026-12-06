@@ -1,4 +1,4 @@
-# 程式碼審查報告與修正紀錄 / Code Review Report & Fix Log (`v2.4.0`)
+# 程式碼審查報告與修正紀錄 / Code Review Report & Fix Log (`v2.4.1`)
 
 **繁體中文** · [English](#english)
 
@@ -6,6 +6,22 @@
 
 <a id="繁體中文"></a>
 ## 繁體中文
+
+### 第四輪回歸與邊界條件審查（`v2.4.1`，基準：`v2.4.0` / `174eb0e`）
+
+針對 `v2.4.0` 進行嚴格邊界檢查，全數修正 **2 項 High** 與 **5 項 Medium** 問題（N1～N6＋R3）：
+
+| # | 嚴重度 | 問題描述 | `v2.4.1` 修正內容 |
+|---|---|---|---|
+| **N1** | **High** | `scanProfileHeader(450)` 與 `collectProfileMenuCandidates()` 僅掃 `main` 前 450 個節點（含 SVG `path`/`g`），深層 DOM 可能漏判追蹤鈕導致連敗熔斷。 | 改為雙階段掃描：階段 1 直接掃描 `main` 前 80 個 `button,[role="button"],[role="link"]`（完全不受 SVG／div 層數影響）；階段 2 僅在需要粉絲列或無按鈕時以 `FILTER_REJECT` 跳過整棵 `<svg>` 子樹的 `TreeWalker`（上限 2,500 非 SVG 節點＋頂部高度抽樣早停）。 |
+| **N2** | **High** | Tampermonkey 版 32 個 `done` 分桶未掛跨分頁監聽，寫入時整桶覆蓋會洗掉他頁紀錄。 | 為全部 32 個分桶註冊 `GM_addValueChangeListener`，且寫入前同步讀取最新分桶並以 `mergeDoneBucket()` 合併後寫回。 |
+| **N3** | **Medium** | `spammer 洗版` 被過度過濾；`user1, user2, user3` 只抓第一個。 | 允許「純小寫英文非標題詞＋非 ASCII 備註（如中文）」；新增 `parseBareMultiHandleLine()` 支援逗號／分號／頓號分隔多帳號，同時排除 CSV 表頭與常見 2 詞英文短語（`hello, world`）。 |
+| **N4** | **Medium** | Chrome 版雙分頁併發寫入同一分桶可能互相覆蓋。 | 新增串列化的 `persistIncrementalDoneBuckets()`：寫入單一分桶前先非同步讀取該桶最新值，與本地增量變更透過 `mergeDoneBucket()` 合併後再寫回。 |
+| **N5** | **Medium** | `waitFor()` 的 `MutationObserver` 無時間節流，每次 DOM 變動皆觸發掃描。 | 加入 80ms leading+trailing 時間節流（含 `pendingTimers` 背景喚醒與 `cleanup()` 清理），高頻 DOM 變動下最多每 80ms 評估一次。 |
+| **N6** | **Medium** | 舊資料遷移尚未確認新 key 寫入成功即刪除舊 key，寫入失敗會遺失資料。 | `writeStorageEntries(entries, onComplete)` 改為確認全部寫入成功（無 `chrome.runtime.lastError`／例外）才回呼 `onComplete(true)`，僅在成功時呼叫 `removeLegacyStorageKeys()`。 |
+| **R3** | **Medium** | 手動打開不在佇列中的已停權／不存在帳號仍會被自動記錄並導走。 | 將 `pState === 'not_found'` 自動跳過移至 `if (!state.auto) return;` 與 `isHandleInQueue(h)` 檢查之後，手動瀏覽絕不自動導走。 |
+
+---
 
 ### 第三輪深度效能、記憶體與防誤封審查（`v2.4.0`，基準：`v2.3.0` / `647c9ad`）
 
@@ -76,6 +92,22 @@
 
 <a id="english"></a>
 ## English
+
+### Round 4 Edge-Case & Concurrency Hardening (`v2.4.1`, Audited Baseline: `v2.4.0` / `174eb0e`)
+
+Resolved **2 High** and **5 Medium** edge-case & regression findings (N1–N6 + R3):
+
+| # | Severity | Issue | `v2.4.1` Fix Applied |
+|---|---|---|---|
+| **N1** | **High** | `scanProfileHeader(450)` and `collectProfileMenuCandidates()` counted SVG `path`/`g` nodes toward a 450-node cap, risking missed Follow buttons on deep React headers. | Replaced with a two-stage scan: Stage 1 inspects the first 80 `button,[role="button"],[role="link"]` nodes directly; Stage 2 runs an SVG-skipping `TreeWalker` (`FILTER_REJECT` on `<svg>`, up to 2,500 non-SVG nodes with viewport-height early stop) only when needed. |
+| **N2** | **High** | Tampermonkey lacked cross-tab listeners on the 32 `done` buckets and overwrote entire buckets from stale memory. | Registered `GM_addValueChangeListener` across all 32 buckets and merged fresh `GM_getValue` state via `mergeDoneBucket()` before writing. |
+| **N3** | **Medium** | `spammer 洗版` (lowercase handle + CJK note) was dropped; `user1, user2, user3` parsed only the first handle. | Restored lowercase handle + non-ASCII note parsing while keeping heading/sentence guards; added `parseBareMultiHandleLine()` for comma/semicolon-separated handles while filtering CSV headers and English phrases (`hello, world`). |
+| **N4** | **Medium** | Concurrent Chrome tabs updating the same bucket could clobber each other. | Added serialized `persistIncrementalDoneBuckets()` performing Read-Modify-Write with `mergeDoneBucket()` on target buckets before writing. |
+| **N5** | **Medium** | `waitFor()`'s `MutationObserver` lacked time throttling, rescanning on every DOM mutation. | Added 80ms leading+trailing throttling integrated with `pendingTimers` and `cleanup()`. |
+| **N6** | **Medium** | Legacy migration deleted old keys before confirming new sharded writes succeeded. | Updated `writeStorageEntries(entries, onComplete)` so `removeLegacyStorageKeys()` runs only after `onComplete(true)` confirms zero errors. |
+| **R3** | **Medium** | Manually visiting an out-of-queue suspended/not-found profile still auto-recorded and redirected away. | Moved `not_found` auto-skip strictly behind `state.auto && isHandleInQueue(h)`. |
+
+---
 
 ### Round 3 Performance, Memory & Safety Audit (`v2.4.0`, Audited Baseline: `v2.3.0` / `647c9ad`)
 

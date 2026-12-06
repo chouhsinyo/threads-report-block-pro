@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Threads 檢舉＋封鎖小幫手 Pro
 // @namespace    chouhsinyo/threads-report-block-pro
-// @version      2.4.0
+// @version      2.4.1
 // @description  全新設計的 Threads 網頁版封鎖＋檢舉工作台（預設為只封鎖模式，支援背景分頁持續執行）：一鍵開關啟用/停用、Shadow DOM 隔離介面、信心分數選單定位、狀態機檢舉引擎、MutationObserver 即時偵測與分片低記憶體儲存、自動重試與封鎖驗證、白名單與本人帳號保護、風控熔斷與多語系支援。
 // @icon         data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0Ij48ZGVmcz48bGluZWFyR3JhZGllbnQgaWQ9ImJnIiB4MT0iMCIgeTE9IjAiIHgyPSIxIiB5Mj0iMSI+PHN0b3Agb2Zmc2V0PSIwJSIgc3RvcC1jb2xvcj0iIzFmMjIyOCIvPjxzdG9wIG9mZnNldD0iMTAwJSIgc3RvcC1jb2xvcj0iIzExMTIxNiIvPjwvbGluZWFyR3JhZGllbnQ+PGxpbmVhckdyYWRpZW50IGlkPSJzaGllbGQiIHgxPSIwIiB5MT0iMCIgeDI9IjEiIHkyPSIxIj48c3RvcCBvZmZzZXQ9IjAlIiBzdG9wLWNvbG9yPSIjZmY2YjZiIi8+PHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjYzkyYTJhIi8+PC9saW5lYXJHcmFkaWVudD48L2RlZnM+PHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTQiIGZpbGw9InVybCgjYmcpIi8+PHBhdGggZD0iTTMyIDhMNTIgMTZWMzFDNTIgNDQuMiA0My40IDUzLjYgMzIgNTdDMjAuNiA1My42IDEyIDQ0LjIgMTIgMzFWMTZMMzIgOFoiIGZpbGw9InVybCgjc2hpZWxkKSIvPjxjaXJjbGUgY3g9IjMyIiBjeT0iMzEiIHI9IjExIiBmaWxsPSJub25lIiBzdHJva2U9IiNmZmZmZmYiIHN0cm9rZS13aWR0aD0iNC4yIi8+PGxpbmUgeDE9IjI0LjUiIHkxPSIzOC41IiB4Mj0iMzkuNSIgeTI9IjIzLjUiIHN0cm9rZT0iI2ZmZmZmZiIgc3Ryb2tlLXdpZHRoPSI0LjIiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPjwvc3ZnPg==
 // @downloadURL  https://github.com/chouhsinyo/threads-report-block-pro/raw/main/threads-report-block-pro.user.js
@@ -21,7 +21,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '2.4.0';
+  const VERSION = '2.4.1';
   const META_STORAGE_KEY = 'trb_pro_meta_v3';
   const QUEUE_STORAGE_KEY = 'trb_pro_queue_v3';
   const DONE_BUCKET_PREFIX = 'trb_pro_done_b';
@@ -411,6 +411,24 @@
   const NON_HANDLE_EXT_RE =
     /\.(?:com|net|org|io|co|gov|edu|tw|jp|uk|de|cn|txt|csv|json|xml|pdf|png|jpe?g|gif|webp|mp4|mov|zip|html?|css|js|ts|py|md|log)$/i;
 
+  const NON_HANDLE_HEADING_WORDS = new Set([
+    'this', 'that', 'these', 'those', 'the', 'and', 'for', 'from', 'with', 'about',
+    'note', 'notes', 'list', 'todo', 'title', 'subject', 'reason', 'reasons',
+    'account', 'accounts', 'user', 'users', 'handle', 'handles', 'profile', 'profiles',
+    'link', 'links', 'url', 'urls', 'source', 'info', 'date', 'time', 'updated', 'update',
+    'warning', 'error', 'status', 'detail', 'details', 'report', 'block', 'blocked',
+    'please', 'check', 'see', 'here', 'below', 'above', 'example', 'sample', 'test',
+    'hello', 'hi', 'hey', 'thanks', 'thank', 'sorry', 'yes', 'no', 'ok', 'okay',
+  ]);
+
+  const CSV_HEADER_TOKENS = new Set([
+    'handle', 'handles', 'username', 'usernames', 'account', 'accounts', 'user', 'users',
+    'url', 'urls', 'link', 'links', 'note', 'notes', 'memo', 'remark', 'reason',
+    'status', 'state', 'detail', 'details', 'processed_at', 'created_at', 'added_at', 'date', 'time', 'id', 'name',
+  ]);
+
+  const NON_ASCII_NOTE_RE = /[^\x00-\x7F]/;
+
   function isLikelyBareHandle(candidate, sep = '', tail = '', line = '') {
     if (!candidate) return false;
     // 排除編號（1.）、純數字＋日期/斜線、純數字版本號/IP（2026.11.01）、v2.3.0 等
@@ -427,15 +445,55 @@
     if (!hasTrailingContent && /[:：]/.test(sep)) return false;
 
     if (hasTrailingContent) {
-      // 有尾隨文字（備註／句子／CSV）時，純英文字母開頭極易把 "This is spam"、"Accounts to block:"、
-      // "Note: ..."、"handle,url,note" 誤認為 @this / @accounts / @note / @handle；
-      // 因此裸帳號附帶文字時，必須具備明確帳號特徵（含 _、. 或數字），否則請使用 @handle 或完整網址。
-      if (!/[_.\d]/.test(candidate)) return false;
       // 避免把 "2026/11/01" 或日期開頭誤判
       if (/^\d+$/.test(candidate) && /^\s*[/-]/.test(line.slice(candidate.length))) return false;
+
+      if (!/[_.\d]/.test(candidate)) {
+        // 純英文字母開頭＋尾隨內容：
+        // 1) 若以英文標題詞開頭（Note: / List: / This / Accounts 等）或首字大寫（英文句首）→ 拒絕
+        const lower = candidate.toLowerCase();
+        if (NON_HANDLE_HEADING_WORDS.has(lower)) return false;
+        if (candidate[0] !== lower[0]) return false;
+        // 2) 若尾隨內容只有 ASCII 英文（如 "hello world"、"handle,url,note"）→ 拒絕
+        //    但允許「純小寫英文帳號 + 中文/日文/韓文備註」（如 "spammer 洗版"、"troll：詐騙"）
+        if (!NON_ASCII_NOTE_RE.test(cleanTail)) return false;
+      }
     }
 
     return Boolean(normalizeHandle(candidate));
+  }
+
+  function parseBareMultiHandleLine(line) {
+    if (!/[,，;；、]/.test(line)) return null;
+    const parts = line
+      .split(/[,，;；、]+/)
+      .map((p) => p.trim())
+      .filter(Boolean);
+    if (parts.length < 2) return null;
+
+    // 必須每個分段都是單一合法裸 handle token（不含空白與冒號）
+    for (const part of parts) {
+      if (!/^[A-Za-z0-9_][A-Za-z0-9._]{1,29}$/.test(part)) return null;
+      if (!isLikelyBareHandle(part, '', '', part)) return null;
+    }
+
+    // 排除 CSV 表頭（例如 "handle,url,note,status,detail,processed_at"）
+    let csvHeaderHits = 0;
+    for (const part of parts) {
+      if (CSV_HEADER_TOKENS.has(part.toLowerCase())) csvHeaderHits += 1;
+    }
+    if (csvHeaderHits >= 2 && csvHeaderHits >= Math.ceil(parts.length * 0.6)) return null;
+
+    // 僅 2 項且全為無符號/無數字的常見英文短語（如 "hello, world"、"yes, please"）不視為帳號清單
+    if (
+      parts.length === 2 &&
+      parts.every((p) => !/[_.\d]/.test(p)) &&
+      parts.some((p) => NON_HANDLE_HEADING_WORDS.has(p.toLowerCase()))
+    ) {
+      return null;
+    }
+
+    return parts.map((raw) => ({ raw, end: line.length, isUrl: false }));
   }
 
   function parseList(text) {
@@ -458,13 +516,18 @@
       }
 
       if (!matches.length && !line.includes('://') && !line.includes('@') && !/^mailto:/i.test(line)) {
-        const bare = line.match(/^([A-Za-z0-9_][A-Za-z0-9._]{1,29})(?:(\s+|[:：\-—|,，])(.*))?$/);
-        if (bare) {
-          const candidate = bare[1];
-          const sep = bare[2] || '';
-          const tail = bare[3] || '';
-          if (isLikelyBareHandle(candidate, sep, tail, line)) {
-            matches.push({ raw: candidate, end: candidate.length, isUrl: false });
+        const multiBare = parseBareMultiHandleLine(line);
+        if (multiBare) {
+          matches.push(...multiBare);
+        } else {
+          const bare = line.match(/^([A-Za-z0-9_][A-Za-z0-9._]{1,29})(?:(\s+|[:：\-—|,，])(.*))?$/);
+          if (bare) {
+            const candidate = bare[1];
+            const sep = bare[2] || '';
+            const tail = bare[3] || '';
+            if (isLikelyBareHandle(candidate, sep, tail, line)) {
+              matches.push({ raw: candidate, end: candidate.length, isUrl: false });
+            }
           }
         }
       }
@@ -1175,6 +1238,29 @@
     return { state: defaultState(), migratedFromLegacy: false, hasStoredData: false };
   }
 
+  function mergeDoneBucket(remoteBucket, upserts = null, deletes = null) {
+    const merged = remoteBucket && typeof remoteBucket === 'object' ? { ...remoteBucket } : {};
+    if (upserts && typeof upserts === 'object') {
+      for (const k in upserts) {
+        if (!Object.prototype.hasOwnProperty.call(upserts, k)) continue;
+        const h = normalizeHandle(k);
+        const nextEntry = parseDoneEntryValue(upserts[k]);
+        if (!h || !nextEntry) continue;
+        const prevEntry = parseDoneEntryValue(merged[h]);
+        if (!prevEntry || (nextEntry.at || 0) >= (prevEntry.at || 0)) {
+          merged[h] = nextEntry;
+        }
+      }
+    }
+    if (Array.isArray(deletes)) {
+      for (const rawH of deletes) {
+        const h = normalizeHandle(rawH);
+        if (h) delete merged[h];
+      }
+    }
+    return merged;
+  }
+
   const STORAGE_KEYS = {
     meta: META_STORAGE_KEY,
     queue: QUEUE_STORAGE_KEY,
@@ -1215,6 +1301,7 @@
     buildStatsSummary,
     extractMetaState,
     partitionDoneMap,
+    mergeDoneBucket,
     splitStateForStorage,
     assembleStateFromStorage,
     isTabLockHeldByOther,
@@ -1261,9 +1348,26 @@
   let queueByHandle = new Map();
   let cachedStats = null;
   let statsDirty = true;
+  let bucketWriteChain = Promise.resolve();
 
   function rebuildDoneBucketsFromState(doneMap) {
     doneBuckets = partitionDoneMap(doneMap);
+  }
+
+  function applyIncomingDoneBucket(bucketIdx, remoteBucket) {
+    const oldBucket = doneBuckets[bucketIdx] || {};
+    const nextBucket = remoteBucket && typeof remoteBucket === 'object' ? { ...remoteBucket } : {};
+    for (const oldKey of Object.keys(oldBucket)) {
+      if (!Object.prototype.hasOwnProperty.call(nextBucket, oldKey)) {
+        delete state.done[oldKey];
+      }
+    }
+    for (const k in nextBucket) {
+      if (!Object.prototype.hasOwnProperty.call(nextBucket, k)) continue;
+      state.done[k] = nextBucket[k];
+    }
+    doneBuckets[bucketIdx] = nextBucket;
+    statsDirty = true;
   }
 
   function syncQueueIndexes() {
@@ -1312,35 +1416,53 @@
     }
   }
 
-  function writeStorageEntries(entries) {
-    if (!entries || !Object.keys(entries).length) return;
+  // N6 修復：確認全部寫入成功後才觸發 onComplete(true)，失敗回報 false 並保留舊資料不刪
+  function writeStorageEntries(entries, onComplete = null) {
+    if (!entries || !Object.keys(entries).length) {
+      if (typeof onComplete === 'function') onComplete(true);
+      return true;
+    }
     if (HAS_GM) {
+      let ok = true;
       for (const [k, v] of Object.entries(entries)) {
         try {
           GM_setValue(k, v);
         } catch (err) {
+          ok = false;
           onStorageWriteError(err);
         }
       }
-    } else if (HAS_CHROME_STORAGE) {
+      if (typeof onComplete === 'function') onComplete(ok);
+      return ok;
+    }
+    if (HAS_CHROME_STORAGE) {
       try {
         chrome.storage.local.set(entries, () => {
           if (chrome.runtime && chrome.runtime.lastError) {
             onStorageWriteError(chrome.runtime.lastError);
+            if (typeof onComplete === 'function') onComplete(false);
+            return;
           }
+          if (typeof onComplete === 'function') onComplete(true);
         });
+        return true;
       } catch (err) {
         onStorageWriteError(err);
-      }
-    } else {
-      for (const [k, v] of Object.entries(entries)) {
-        try {
-          localStorage.setItem(k, JSON.stringify(v));
-        } catch (err) {
-          onStorageWriteError(err);
-        }
+        if (typeof onComplete === 'function') onComplete(false);
+        return false;
       }
     }
+    let ok = true;
+    for (const [k, v] of Object.entries(entries)) {
+      try {
+        localStorage.setItem(k, JSON.stringify(v));
+      } catch (err) {
+        ok = false;
+        onStorageWriteError(err);
+      }
+    }
+    if (typeof onComplete === 'function') onComplete(ok);
+    return ok;
   }
 
   function removeLegacyStorageKeys() {
@@ -1385,8 +1507,10 @@
       }
       const assembled = assembleStateFromStorage(items);
       if (assembled.migratedFromLegacy) {
-        writeStorageEntries(splitStateForStorage(assembled.state));
-        removeLegacyStorageKeys();
+        // N6：確認新分片全部寫入成功後才刪除舊 key
+        writeStorageEntries(splitStateForStorage(assembled.state), (ok) => {
+          if (ok) removeLegacyStorageKeys();
+        });
       }
       return assembled.state;
     }
@@ -1411,8 +1535,9 @@
       }
       const assembled = assembleStateFromStorage(items);
       if (assembled.migratedFromLegacy) {
-        writeStorageEntries(splitStateForStorage(assembled.state));
-        removeLegacyStorageKeys();
+        writeStorageEntries(splitStateForStorage(assembled.state), (ok) => {
+          if (ok) removeLegacyStorageKeys();
+        });
       }
       return assembled.state;
     } catch {}
@@ -1443,6 +1568,75 @@
       nextCooldownMs: clampNumber(next.nextCooldownMs, MIN_COOLDOWN_SEC * 1000, 600000, minSec * 1000),
       consecutiveFailures: clampNumber(next.consecutiveFailures, 0, 100, 0),
     };
+  }
+
+  // N2 + N4 修復：增量分桶 Read-Modify-Write，寫入前先與儲存中的最新分桶合併，杜絕多分頁覆蓋同桶紀錄
+  function persistIncrementalDoneBuckets(bucketOps) {
+    const indices = [...bucketOps.keys()];
+    if (!indices.length) return;
+
+    if (HAS_GM) {
+      const entries = {};
+      for (const bIdx of indices) {
+        const bk = getDoneBucketKey(bIdx);
+        const op = bucketOps.get(bIdx);
+        const freshRemote = GM_getValue(bk, null);
+        const merged = mergeDoneBucket(freshRemote, op.upserts, op.deletes);
+        applyIncomingDoneBucket(bIdx, merged);
+        entries[bk] = merged;
+      }
+      writeStorageEntries(entries);
+      return;
+    }
+
+    if (HAS_CHROME_STORAGE) {
+      const keys = indices.map((i) => getDoneBucketKey(i));
+      bucketWriteChain = bucketWriteChain
+        .then(
+          () =>
+            new Promise((resolve) => {
+              try {
+                chrome.storage.local.get(keys, (items) => {
+                  if (chrome.runtime && chrome.runtime.lastError) {
+                    onStorageWriteError(chrome.runtime.lastError);
+                    resolve();
+                    return;
+                  }
+                  const entries = {};
+                  for (const bIdx of indices) {
+                    const bk = getDoneBucketKey(bIdx);
+                    const op = bucketOps.get(bIdx);
+                    const freshRemote = items?.[bk];
+                    const merged = mergeDoneBucket(freshRemote, op.upserts, op.deletes);
+                    applyIncomingDoneBucket(bIdx, merged);
+                    entries[bk] = merged;
+                  }
+                  writeStorageEntries(entries, () => resolve());
+                });
+              } catch (err) {
+                onStorageWriteError(err);
+                resolve();
+              }
+            })
+        )
+        .catch(() => {});
+      return;
+    }
+
+    const entries = {};
+    for (const bIdx of indices) {
+      const bk = getDoneBucketKey(bIdx);
+      const op = bucketOps.get(bIdx);
+      let freshRemote = null;
+      try {
+        const raw = localStorage.getItem(bk);
+        if (raw) freshRemote = JSON.parse(raw);
+      } catch {}
+      const merged = mergeDoneBucket(freshRemote, op.upserts, op.deletes);
+      applyIncomingDoneBucket(bIdx, merged);
+      entries[bk] = merged;
+    }
+    writeStorageEntries(entries);
   }
 
   // 零全量重建持久化：預設只寫入輕量 meta（<2KB）；僅於 queue 或指定 done bucket 變更時才寫入對應分片
@@ -1483,20 +1677,28 @@
       statsDirty = true;
     }
 
-    // 同步更新記憶體中的 doneBuckets，確保 O(1) 分片寫入始終一致
-    const dirtyBucketIndices = new Set();
+    // 同步更新記憶體中的 doneBuckets 並收集各分桶增量操作
+    const incrementalBucketOps = new Map();
     if (allDoneChanged) {
       rebuildDoneBucketsFromState(state.done);
-      for (let i = 0; i < DONE_BUCKET_COUNT; i += 1) dirtyBucketIndices.add(i);
     } else if (hasHandleList) {
       for (const rawH of dirtyDoneHandles) {
         const h = normalizeHandle(rawH);
         if (!h) continue;
         const bIdx = getDoneBucketIndex(h);
+        let op = incrementalBucketOps.get(bIdx);
+        if (!op) {
+          op = { upserts: {}, deletes: [] };
+          incrementalBucketOps.set(bIdx, op);
+        }
         const entry = state.done[h];
-        if (entry) doneBuckets[bIdx][h] = entry;
-        else delete doneBuckets[bIdx][h];
-        dirtyBucketIndices.add(bIdx);
+        if (entry) {
+          doneBuckets[bIdx][h] = entry;
+          op.upserts[h] = entry;
+        } else {
+          delete doneBuckets[bIdx][h];
+          op.deletes.push(h);
+        }
       }
     }
 
@@ -1511,11 +1713,18 @@
     if (queueChanged) {
       payload[QUEUE_STORAGE_KEY] = state.queue;
     }
-    for (const bIdx of dirtyBucketIndices) {
-      payload[getDoneBucketKey(bIdx)] = doneBuckets[bIdx];
+    if (allDoneChanged) {
+      for (let i = 0; i < DONE_BUCKET_COUNT; i += 1) {
+        payload[getDoneBucketKey(i)] = doneBuckets[i];
+      }
+      writeStorageEntries(payload);
+    } else {
+      writeStorageEntries(payload);
+      if (incrementalBucketOps.size > 0) {
+        persistIncrementalDoneBuckets(incrementalBucketOps);
+      }
     }
 
-    writeStorageEntries(payload);
     return state;
   }
 
@@ -1617,8 +1826,17 @@
       syncQueueIndexes();
       render();
     });
+    // N2 修復：監聽全部 32 個 done 分桶的跨分頁變更，防止舊分頁資料過期覆蓋他頁紀錄
+    for (let i = 0; i < DONE_BUCKET_COUNT; i += 1) {
+      const bucketIdx = i;
+      GM_addValueChangeListener(getDoneBucketKey(bucketIdx), (_name, _oldVal, newVal, remote) => {
+        if (!remote) return;
+        applyIncomingDoneBucket(bucketIdx, newVal);
+        render();
+      });
+    }
   } else if (HAS_CHROME_STORAGE) {
-    // 首次非同步還原（自動支援 v3 分片與 v2 舊版無縫遷移並清理巨型舊 key）
+    // 首次非同步還原（自動支援 v3 分片與 v2 舊版無縫遷移；確認寫入成功後才清理舊 key）
     chrome.storage.local.get(ALL_READ_STORAGE_KEYS, (items) => {
       const assembled = assembleStateFromStorage(items);
       storageHydrated = true;
@@ -1629,8 +1847,10 @@
         syncQueueIndexes();
         statsDirty = true;
         if (assembled.migratedFromLegacy) {
-          writeStorageEntries(splitStateForStorage(state, getCachedStats()));
-          removeLegacyStorageKeys();
+          // N6 修復：必須等待 chrome.storage.local.set 成功回呼後才移除舊 key
+          writeStorageEntries(splitStateForStorage(state, getCachedStats()), (ok) => {
+            if (ok) removeLegacyStorageKeys();
+          });
         }
       }
       if (typeof applyEnabledState === 'function') applyEnabledState();
@@ -1659,18 +1879,7 @@
           for (let i = 0; i < DONE_BUCKET_COUNT; i += 1) {
             const bk = getDoneBucketKey(i);
             if (!changes[bk]) continue;
-            const oldBucket = doneBuckets[i] || {};
-            const newBucket = changes[bk].newValue && typeof changes[bk].newValue === 'object' ? changes[bk].newValue : {};
-            for (const oldKey of Object.keys(oldBucket)) {
-              if (!Object.prototype.hasOwnProperty.call(newBucket, oldKey)) {
-                delete state.done[oldKey];
-              }
-            }
-            for (const [k, v] of Object.entries(newBucket)) {
-              state.done[k] = v;
-            }
-            doneBuckets[i] = { ...newBucket };
-            statsDirty = true;
+            applyIncomingDoneBucket(i, changes[bk].newValue);
             dataChanged = true;
           }
         }
@@ -2077,11 +2286,13 @@
     return leaf ? leaf.closest('[role="button"],[role="menuitem"],button,[role="radio"],[tabindex]') || leaf : null;
   }
 
-  // O(1) 個人主頁頂部單次掃描：使用 TreeWalker 只走訪 main 最前面的 Header 節點（預設上限 450 個），
-  // 無論主頁已載入 1,000 或 10,000 則貼文皆恆定 < 1.5ms，徹底消除每 550ms 全頁掃描造成的捲動卡頓。
-  const PROFILE_HEADER_MAX_NODES = 450;
+  // N1 修復：個人主頁頂部雙階段 O(1) 掃描：
+  // 階段 1 直接掃描 main 前 80 個按鈕/連結（徹底免疫深層 React div 與 SVG path 數量），
+  // 階段 2 僅在需要粉絲列或階段 1 無結果時以跳過 SVG 子樹的 TreeWalker 掃描（上限 2,500 非 SVG 元素並依幾何高度早停）。
+  const PROFILE_HEADER_MAX_BUTTONS = 80;
+  const PROFILE_HEADER_MAX_NON_SVG_NODES = 2500;
 
-  function scanProfileHeader(maxNodes = PROFILE_HEADER_MAX_NODES) {
+  function scanProfileHeader({ needFollowers = false } = {}) {
     const main = getMainRoot();
     const result = {
       editProfileBtn: null,
@@ -2091,63 +2302,97 @@
     };
     if (!main) return result;
 
-    const walker = document.createTreeWalker(main, NodeFilter.SHOW_ELEMENT);
-    let visited = 0;
-    let node = walker.nextNode();
-    while (node && visited < maxNodes) {
-      if (node === hostEl || hostEl.contains(node)) {
-        node = walker.nextSibling() || walker.nextNode();
-        continue;
-      }
-      visited += 1;
+    // 階段 1：按鈕快篩（不受前面 div/svg 嵌套數量限制，最多檢查前 80 個按鈕）
+    const topBtnNodes = main.querySelectorAll('button, [role="button"], [role="link"]');
+    const btnLimit = Math.min(topBtnNodes.length, PROFILE_HEADER_MAX_BUTTONS);
+    const checkViewportTop = window.scrollY < 120;
+    let belowFoldBtns = 0;
+
+    for (let i = 0; i < btnLimit; i += 1) {
+      const node = topBtnNodes[i];
+      if (hostEl.contains(node)) continue;
+      const txt = node.textContent;
+      if (!txt || txt.length > 40) continue;
 
       const tag = node.tagName;
       const role = node.getAttribute('role');
       const isBtn = tag === 'BUTTON' || role === 'button';
-      const isBtnOrLink = isBtn || tag === 'A' || role === 'link';
 
-      if (isBtnOrLink) {
-        const txt = node.textContent;
-        if (txt && txt.length <= 40) {
-          if (!result.unblockBtn && isBtn && matchUiCandidates(txt, UI_TEXT.unblock)) {
-            if (visible(node) && node.getBoundingClientRect().top <= 560) {
-              result.unblockBtn = node;
-              break;
-            }
+      if (!result.unblockBtn && isBtn && matchUiCandidates(txt, UI_TEXT.unblock)) {
+        if (visible(node)) {
+          const top = node.getBoundingClientRect().top;
+          if (top <= 560) {
+            result.unblockBtn = node;
+            break;
           }
-          if (!result.editProfileBtn && matchUiCandidates(txt, UI_TEXT.editProfile)) {
-            if (visible(node) && node.getBoundingClientRect().top <= 560) {
-              result.editProfileBtn = node;
-              break;
-            }
-          }
-          if (!result.followBtn && isBtn && txt.length <= 30 && UI_TEXT.followActionPattern.test(normalizeUiText(txt))) {
-            if (visible(node) && node.getBoundingClientRect().top <= 560) {
-              result.followBtn = node;
-              // 若已同時找到粉絲列即可提早結束，否則多走幾步補齊 followersEl
-              if (result.followersEl) break;
-            }
-          }
+          if (checkViewportTop && top > 720) belowFoldBtns += 1;
         }
-      } else if (!result.followersEl && (tag === 'SPAN' || tag === 'DIV')) {
-        const txt = node.textContent;
-        if (txt && txt.length <= 50 && UI_TEXT.followersPattern.test(txt)) {
-          let childHas = false;
-          for (let i = 0; i < node.children.length; i += 1) {
-            if (UI_TEXT.followersPattern.test(node.children[i].textContent || '')) {
-              childHas = true;
-              break;
-            }
+      } else if (!result.editProfileBtn && matchUiCandidates(txt, UI_TEXT.editProfile)) {
+        if (visible(node)) {
+          const top = node.getBoundingClientRect().top;
+          if (top <= 560) {
+            result.editProfileBtn = node;
+            break;
           }
-          if (!childHas && visible(node)) {
-            result.followersEl = node;
-            if (result.followBtn) break;
+          if (checkViewportTop && top > 720) belowFoldBtns += 1;
+        }
+      } else if (!result.followBtn && isBtn && txt.length <= 30 && UI_TEXT.followActionPattern.test(normalizeUiText(txt))) {
+        if (visible(node)) {
+          const top = node.getBoundingClientRect().top;
+          if (top <= 560) {
+            result.followBtn = node;
+            break;
           }
+          if (checkViewportTop && top > 720) belowFoldBtns += 1;
         }
       }
 
-      node = walker.nextNode();
+      if (checkViewportTop && belowFoldBtns >= 8) break;
     }
+
+    // 階段 2：僅在呼叫方需要 followersEl，或階段 1 沒找到任何主頁按鈕時，以跳過 SVG 子樹的 TreeWalker 補掃粉絲列
+    const shouldScanFollowers =
+      needFollowers || (!result.editProfileBtn && !result.unblockBtn && !result.followBtn);
+
+    if (shouldScanFollowers) {
+      const walker = document.createTreeWalker(main, NodeFilter.SHOW_ELEMENT, {
+        acceptNode(n) {
+          if (n === hostEl) return NodeFilter.FILTER_REJECT;
+          // 跳過整棵 SVG 子樹（path / circle / g / defs），避免大量 SVG 節點佔用額度
+          if (n.tagName === 'SVG' || n.tagName === 'svg') return NodeFilter.FILTER_REJECT;
+          return NodeFilter.FILTER_ACCEPT;
+        },
+      });
+      let visited = 0;
+      let node = walker.nextNode();
+      while (node && visited < PROFILE_HEADER_MAX_NON_SVG_NODES) {
+        visited += 1;
+        const tag = node.tagName;
+        if (tag === 'SPAN' || tag === 'DIV') {
+          const txt = node.textContent;
+          if (txt && txt.length <= 50 && UI_TEXT.followersPattern.test(txt)) {
+            let childHas = false;
+            for (let i = 0; i < node.children.length; i += 1) {
+              if (UI_TEXT.followersPattern.test(node.children[i].textContent || '')) {
+                childHas = true;
+                break;
+              }
+            }
+            if (!childHas && visible(node)) {
+              result.followersEl = node;
+              break;
+            }
+          }
+        }
+        // 在頁面頂部時，每 150 個非 SVG 節點抽樣一次幾何高度，超過頂部 Header 區即提早結束
+        if (checkViewportTop && visited >= 300 && visited % 150 === 0) {
+          const r = node.getBoundingClientRect();
+          if (r.height > 0 && r.top > 760) break;
+        }
+        node = walker.nextNode();
+      }
+    }
+
     return result;
   }
 
@@ -2177,7 +2422,7 @@
   }
 
   function followersRow() {
-    return scanProfileHeader().followersEl;
+    return scanProfileHeader({ needFollowers: true }).followersEl;
   }
 
   function findProfileFollowButton() {
@@ -2254,8 +2499,8 @@
     return 'loading';
   }
 
-  // MutationObserver 即時元素偵測＋Service Worker 背景心跳超時備援：
-  // 前景／背景分頁 DOM 一出現目標選單或視窗即立刻喚醒，不等輪詢間隔，且不受背景計時器節流影響。
+  // MutationObserver 即時元素偵測（N5 修復：80ms leading+trailing 時間節流）＋Service Worker 背景心跳超時備援：
+  // DOM 剛出現選單或視窗時立即喚醒，連續高頻 DOM 變動時最多每 80ms 評估一次，兼顧即時性與低 CPU。
   function waitFor(fn, timeout = 5500, interval = 180) {
     try {
       checkAborted();
@@ -2268,16 +2513,34 @@
     }
 
     const ctrl = activeRunController;
+    const throttleMs = Math.min(80, Math.max(40, Math.floor(interval / 2)));
+
     return new Promise((resolve, reject) => {
       let settled = false;
       const deadline = Date.now() + Math.max(0, timeout);
+      let lastEvalAt = Date.now();
       let observer = null;
       let pollTimer = null;
       let mutScheduled = false;
+      let mutTimer = null;
+      let mutTimerEntry = null;
       let timeoutEntry = null;
       let tickProbeEntry = null;
 
+      const clearMutThrottle = () => {
+        mutScheduled = false;
+        if (mutTimer !== null) {
+          clearTimeout(mutTimer);
+          mutTimer = null;
+        }
+        if (mutTimerEntry) {
+          pendingTimers.delete(mutTimerEntry);
+          mutTimerEntry = null;
+        }
+      };
+
       const cleanup = () => {
+        clearMutThrottle();
         if (observer) {
           try { observer.disconnect(); } catch {}
           observer = null;
@@ -2314,6 +2577,7 @@
 
       const evaluate = () => {
         if (settled) return;
+        lastEvalAt = Date.now();
         try {
           checkAborted();
           const rateMsg = findRateLimitMessage();
@@ -2326,7 +2590,7 @@
             finish(r);
             return;
           }
-          if (Date.now() >= deadline) {
+          if (lastEvalAt >= deadline) {
             finish(null);
           }
         } catch (err) {
@@ -2334,7 +2598,7 @@
         }
       };
 
-      // 1. MutationObserver：DOM 一出現目標按鈕／Dialog／Menu 立即喚醒（合併同幀變更，忽略自身面板）
+      // 1. MutationObserver（含 80ms leading+trailing 節流，避免選單出現前每次 DOM 變動都重掃整頁）
       if (typeof MutationObserver === 'function' && (document.body || document.documentElement)) {
         try {
           observer = new MutationObserver((mutations) => {
@@ -2348,11 +2612,24 @@
               }
             }
             if (!relevant) return;
+
             mutScheduled = true;
-            Promise.resolve().then(() => {
-              mutScheduled = false;
-              evaluate();
-            });
+            const elapsedSinceEval = Date.now() - lastEvalAt;
+            if (elapsedSinceEval >= throttleMs) {
+              Promise.resolve().then(() => {
+                mutScheduled = false;
+                evaluate();
+              });
+            } else {
+              const waitMs = Math.max(10, throttleMs - elapsedSinceEval);
+              const runTrailing = () => {
+                clearMutThrottle();
+                evaluate();
+              };
+              mutTimerEntry = { deadline: Date.now() + waitMs, finish: runTrailing };
+              pendingTimers.add(mutTimerEntry);
+              mutTimer = setTimeout(runTrailing, waitMs);
+            }
           });
           observer.observe(document.body || document.documentElement, {
             childList: true,
@@ -2463,7 +2740,7 @@
   // =========================================================================
   function collectProfileMenuCandidates() {
     const main = getMainRoot();
-    const hdr = scanProfileHeader();
+    const hdr = scanProfileHeader({ needFollowers: true });
     const row = hdr.followersEl;
     const rr = row ? row.getBoundingClientRect() : null;
     const mid = rr ? (rr.top + rr.bottom) / 2 : null;
@@ -2471,36 +2748,27 @@
     const maxY = followBtn ? followBtn.getBoundingClientRect().bottom + 50 : 480;
     const topLimit = Math.max(maxY, 480);
 
-    // O(1) 僅走訪 main 頂部 Header 區塊（上限 450 個節點），絕不掃描下方 1,000 則貼文的按鈕
+    // N1 修復：僅掃描 main 前 80 個按鈕（完全不受 SVG path / div 嵌套數限制，亦絕不掃描下方千篇貼文）
     let maxRightInRow = -Infinity;
     const headerButtons = [];
     if (main) {
-      const walker = document.createTreeWalker(main, NodeFilter.SHOW_ELEMENT);
-      let visited = 0;
+      const btnNodes = main.querySelectorAll('button, [role="button"]');
+      const limit = Math.min(btnNodes.length, PROFILE_HEADER_MAX_BUTTONS);
       let belowCount = 0;
-      let node = walker.nextNode();
-      while (node && visited < PROFILE_HEADER_MAX_NODES) {
-        if (node === hostEl || hostEl.contains(node)) {
-          node = walker.nextSibling() || walker.nextNode();
-          continue;
-        }
-        visited += 1;
-        const tag = node.tagName;
-        if (tag === 'BUTTON' || node.getAttribute('role') === 'button') {
-          if (visible(node)) {
-            const r = node.getBoundingClientRect();
-            if (r.top > topLimit) {
-              belowCount += 1;
-              if (belowCount >= 8) break;
-            } else if (r.top >= 20) {
-              headerButtons.push({ b: node, r });
-              if (rr && r.top <= mid + 18 && r.bottom >= mid - 18 && r.left > rr.right && node.querySelector('svg')) {
-                if (r.right > maxRightInRow) maxRightInRow = r.right;
-              }
-            }
+      for (let i = 0; i < limit; i += 1) {
+        const node = btnNodes[i];
+        if (hostEl.contains(node)) continue;
+        if (!visible(node)) continue;
+        const r = node.getBoundingClientRect();
+        if (r.top > topLimit) {
+          belowCount += 1;
+          if (belowCount >= 8) break;
+        } else if (r.top >= 20) {
+          headerButtons.push({ b: node, r });
+          if (rr && r.top <= mid + 18 && r.bottom >= mid - 18 && r.left > rr.right && node.querySelector('svg')) {
+            if (r.right > maxRightInRow) maxRightInRow = r.right;
           }
         }
-        node = walker.nextNode();
       }
     }
 
@@ -4440,22 +4708,9 @@
     }
 
     if (!h || busy || grabbingFans || skippingNotFound || pendingJump) return;
+    if (!state.auto) return;
 
     const elapsed = now - pageEnteredAt;
-
-    if (pState === 'not_found' && elapsed >= 900 && !getDoneEntry(state.done, h)) {
-      skippingNotFound = true;
-      recordDone(h, 'not_found', '帳號不存在', {
-        logText: `@${h} 帳號不存在或已停權，自動跳過`,
-        logLevel: 'warn',
-      });
-      render(pState);
-      msg('此帳號已不存在或停權，1.2 秒後跳下一個…', 'warn');
-      scheduleNextJump(1200);
-      return;
-    }
-
-    if (!state.auto) return;
 
     if (isTabLockHeldByOther(state.autoLock, TAB_ID, now)) {
       const holder = state.autoLock?.handle ? `@${state.autoLock.handle}` : '其他帳號';
@@ -4471,6 +4726,19 @@
     }
 
     if (getDoneEntry(state.done, h) || !isHandleInQueue(h)) return;
+
+    // R3 修復：僅於自動模式且帳號確實位於待處理佇列時，才自動標記 not_found 並跳下一個（手動瀏覽絕不自動導走）
+    if (pState === 'not_found' && elapsed >= 900) {
+      skippingNotFound = true;
+      recordDone(h, 'not_found', '帳號不存在', {
+        logText: `@${h} 帳號不存在或已停權，自動跳過`,
+        logLevel: 'warn',
+      });
+      render(pState);
+      msg('此帳號已不存在或停權，1.2 秒後跳下一個…', 'warn');
+      scheduleNextJump(1200);
+      return;
+    }
 
     if (pState === 'rate_limited') {
       setAuto(false, '⚠ 偵測到 Threads 限流提示，已暫停自動模式');
