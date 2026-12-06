@@ -468,3 +468,77 @@ test('extension/manifest.json is valid MV3, minimal permissions, background work
   assert.equal(fs.existsSync(path.join(root, 'extension', 'popup.js')), true);
   assert.equal(fs.existsSync(path.join(root, 'extension', 'background.js')), true);
 });
+
+test('runReportBlockAttempts never re-submits a report when only the block step is retried', async () => {
+  let reports = 0;
+  let blocks = 0;
+  const progress = { reported: false, attempts: 0 };
+  const res = await core.runReportBlockAttempts({
+    withReport: true,
+    maxAttempts: 3,
+    progress,
+    report: async () => { reports += 1; return { alreadyBlocked: false, blockedViaShortcut: false }; },
+    block: async () => {
+      blocks += 1;
+      if (blocks < 3) throw new Error('block not verified');
+      return { status: 'done', text: '已封鎖' };
+    },
+  });
+  assert.equal(reports, 1);
+  assert.equal(blocks, 3);
+  assert.equal(progress.reported, true);
+  assert.equal(progress.attempts, 3);
+  assert.deepEqual(res, { status: 'done', text: '已封鎖' });
+});
+
+test('runReportBlockAttempts retries the report only when it has not succeeded yet', async () => {
+  let reports = 0;
+  const progress = { reported: false, attempts: 0 };
+  const res = await core.runReportBlockAttempts({
+    withReport: true,
+    maxAttempts: 2,
+    progress,
+    report: async () => {
+      reports += 1;
+      if (reports === 1) throw new Error('wizard timeout');
+      return { alreadyBlocked: false, blockedViaShortcut: true };
+    },
+    block: async () => { throw new Error('block must not run after shortcut block'); },
+  });
+  assert.equal(reports, 2);
+  assert.deepEqual(res, { status: 'done', blockedViaShortcut: true });
+});
+
+test('runReportBlockAttempts stops immediately on fatal errors and surfaces the last error', async () => {
+  class Fatal extends Error {}
+  let blocks = 0;
+  const progress = { reported: false, attempts: 0 };
+  await assert.rejects(
+    core.runReportBlockAttempts({
+      withReport: false,
+      maxAttempts: 3,
+      progress,
+      report: async () => { throw new Error('report must not run'); },
+      block: async () => { blocks += 1; throw new Fatal('rate limited'); },
+      isFatal: (e) => e instanceof Fatal,
+    }),
+    /rate limited/
+  );
+  assert.equal(blocks, 1);
+
+  let tries = 0;
+  await assert.rejects(
+    core.runReportBlockAttempts({
+      withReport: false,
+      maxAttempts: 2,
+      progress: { reported: false, attempts: 0 },
+      report: async () => ({}),
+      block: async () => { tries += 1; throw new Error(`fail ${tries}`); },
+    }),
+    /fail 2/
+  );
+  await assert.rejects(
+    core.runReportBlockAttempts({ withReport: false, maxAttempts: 1, report: async () => ({}), block: async () => ({}) }),
+    /progress object is required/
+  );
+});

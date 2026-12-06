@@ -72,12 +72,12 @@
 
 | 快捷鍵 | 功能 |
 |---|---|
-| `B` | 手動執行「只封鎖」（預設模式，非自動模式） |
-| `R` | 手動執行「檢舉＋封鎖」（非自動模式） |
+| `Shift`+`B` | 手動執行「只封鎖」（預設模式，非自動模式） |
+| `Shift`+`R` | 手動執行「檢舉＋封鎖」（非自動模式） |
 | `J` | 跳到佇列下一個待處理帳號 |
 | `K` | 略過目前帳號並跳下一個 |
 | `Enter` | 逐步模式：確認點擊紅框高亮按鈕 |
-| `Esc` | 取消逐步確認 / 停止抓粉絲 / 立即停止自動模式 |
+| `Esc` | 取消逐步確認 / 停止抓粉絲 / 立即停止自動模式並中止進行中的操作 |
 
 ---
 
@@ -135,12 +135,12 @@
 
 | Key | Action |
 |---|---|
-| `B` | Run **Block Only** on current profile (default mode, manual) |
-| `R` | Run **Report + Block** on current profile (manual) |
+| `Shift`+`B` | Run **Block Only** on current profile (default mode, manual) |
+| `Shift`+`R` | Run **Report + Block** on current profile (manual) |
 | `J` | Jump to next pending account in queue |
 | `K` | Mark current account as skipped and move to next |
 | `Enter` | Step mode: confirm clicking the highlighted element |
-| `Esc` | Cancel step prompt / stop follower grab / immediately stop auto mode |
+| `Esc` | Cancel step prompt / stop follower grab / immediately stop auto mode and abort the in-flight action |
 
 ---
 

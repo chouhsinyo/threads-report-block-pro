@@ -871,6 +871,38 @@
     };
   }
 
+  // 檢舉＋封鎖重試編排（純邏輯，DOM 步驟以依賴注入）：
+  // 檢舉在整個重試過程中最多送出一次；重試只補做尚未完成的封鎖步驟。
+  async function runReportBlockAttempts({
+    withReport,
+    maxAttempts,
+    progress,
+    report,
+    block,
+    isFatal = () => false,
+    onRetry = async () => {},
+  }) {
+    if (!progress || typeof progress !== 'object') throw new Error('runReportBlockAttempts: progress object is required');
+    const total = Math.max(1, Number(maxAttempts) || 1);
+    for (let attempt = 1; attempt <= total; attempt += 1) {
+      progress.attempts = attempt;
+      try {
+        if (withReport && !progress.reported) {
+          const rep = await report();
+          if (rep && rep.alreadyBlocked) return { status: 'blocked', alreadyBlocked: true };
+          // Report confirmed by the success page: never re-submit it on retry
+          progress.reported = true;
+          if (rep && rep.blockedViaShortcut) return { status: 'done', blockedViaShortcut: true };
+        }
+        return await block();
+      } catch (err) {
+        if (isFatal(err) || attempt >= total) throw err;
+        await onRetry(err, attempt, total);
+      }
+    }
+    throw new Error('runReportBlockAttempts: unreachable');
+  }
+
   const __core = {
     VERSION,
     REASONS,
@@ -904,6 +936,7 @@
     exportRemainingText,
     serializeBackupJson,
     parseBackupJson,
+    runReportBlockAttempts,
   };
 
   if (typeof module !== 'undefined' && module.exports) {
@@ -995,10 +1028,13 @@
 
   function onExternalStateSync(nextState) {
     const prevEnabled = state.enabled;
+    const prevAuto = state.auto;
     state = nextState;
     if (prevEnabled && !state.enabled) {
-      clearStepPrompt(false);
+      requestAbort();
       stopGrabbing = true;
+    } else if (prevAuto && !state.auto) {
+      requestAbort();
     }
     if (typeof applyEnabledState === 'function') applyEnabledState();
     render();
@@ -1391,11 +1427,28 @@
     });
   }
 
+  // Abort token: bumping abortEpoch cancels any run() that started under an older epoch
+  let abortEpoch = 0;
+  let runEpoch = 0;
+
+  function requestAbort() {
+    abortEpoch += 1;
+    clearStepPrompt(false);
+  }
+
+  function assertNotAborted() {
+    if (!state.enabled || runEpoch !== abortEpoch) {
+      throw new UserCancelledError('已停止，中止進行中的操作');
+    }
+  }
+
   async function clickStep(label, el, { synthetic = false } = {}) {
     if (!el) throw new Error(`找不到「${label}」`);
+    assertNotAborted();
     if (state.stepMode && !state.auto) {
       const ok = await askStepConfirmation(label, el);
       if (!ok) throw new UserCancelledError('你取消了操作');
+      assertNotAborted();
     }
     smartClick(el, { synthetic });
     await jitterSleep(650, 1250);
@@ -1601,6 +1654,8 @@
           await dismissOverlays();
           const verified = await waitFor(isAlreadyBlockedPage, 4500);
           if (verified) return { alreadyBlocked: false, blockedViaShortcut: true };
+          // The success page already confirmed the report; let doBlock() finish the block
+          return { alreadyBlocked: false, blockedViaShortcut: false };
         }
         continue;
       }
@@ -2055,8 +2110,8 @@
           <button id="trb-fans-stop" class="trb-btn trb-btn-warn" style="width:100%;margin-bottom:7px;display:none">停止抓粉絲（保留已抓結果）</button>
 
           <div class="trb-row" style="margin-bottom:6px">
-            <button id="trb-b" class="trb-btn trb-btn-danger" style="flex:1.4" title="快捷鍵 B（預設模式：只封鎖，不送檢舉）">只封鎖（預設）</button>
-            <button id="trb-rb" class="trb-btn" style="flex:1" title="快捷鍵 R：檢舉並封鎖">檢舉＋封鎖</button>
+            <button id="trb-b" class="trb-btn trb-btn-danger" style="flex:1.4" title="快捷鍵 Shift+B（預設模式：只封鎖，不送檢舉）">只封鎖（預設）</button>
+            <button id="trb-rb" class="trb-btn" style="flex:1" title="快捷鍵 Shift+R：檢舉並封鎖">檢舉＋封鎖</button>
           </div>
           <div class="trb-row" style="margin-bottom:8px">
             <button id="trb-skip" class="trb-btn" style="flex:1" title="快捷鍵 K：標記為已略過">略過 K</button>
@@ -2173,7 +2228,7 @@
   function setEnabled(on) {
     const enabled = Boolean(on);
     if (!enabled) {
-      clearStepPrompt(false);
+      requestAbort();
       stopGrabbing = true;
     }
     saveState((s) => ({ ...s, enabled, auto: enabled ? s.auto : false }), { replace: true });
@@ -2829,6 +2884,7 @@
   };
 
   function setAuto(on, reasonMsg) {
+    if (!on && state.auto) requestAbort();
     saveState((s) => ({
       ...s,
       auto: on,
@@ -2854,23 +2910,34 @@
     }));
   }
 
-  async function executeSingleAttempt(withReport, reasonId) {
-    let blockedViaShortcut = false;
-    if (withReport) {
-      msg(`檢舉中（${resolveReason(reasonId).shortLabel}）…`, 'info');
-      const rep = await doReportWizard(reasonId, { allowBlockShortcut: true });
-      if (rep.alreadyBlocked) return { status: 'blocked', text: '已經封鎖過' };
-      blockedViaShortcut = rep.blockedViaShortcut;
-    }
-
-    if (blockedViaShortcut) {
-      return { status: 'done', text: `已檢舉（${resolveReason(reasonId).shortLabel}）＋已封鎖` };
-    }
-
-    msg('封鎖並驗證中…', 'info');
-    const blockRes = await doBlock();
-    const text = withReport ? `已檢舉（${resolveReason(reasonId).shortLabel}）＋${blockRes.text}` : blockRes.text;
-    return { status: blockRes.status, text };
+  async function executeAttempts(withReport, reasonId, maxAttempts, progress, h) {
+    const shortLabel = resolveReason(reasonId).shortLabel;
+    const res = await runReportBlockAttempts({
+      withReport,
+      maxAttempts,
+      progress,
+      report: () => {
+        msg(`檢舉中（${shortLabel}）…`, 'info');
+        return doReportWizard(reasonId, { allowBlockShortcut: true });
+      },
+      block: () => {
+        msg('封鎖並驗證中…', 'info');
+        return doBlock();
+      },
+      isFatal: (err) => err instanceof UserCancelledError || err instanceof RateLimitError,
+      onRetry: async (err, attempt, total) => {
+        await dismissOverlays();
+        const what = progress.reported ? '（已檢舉，僅重試封鎖）' : '';
+        addLog(`@${h} 第 ${attempt} 次失敗（${err.message}），1.2 秒後自動重試${what}…`, 'warn');
+        msg(`遇暫時錯誤，1.2 秒後自動重試${what}（${attempt}/${total - 1}）…`, 'warn');
+        await sleep(1200);
+        assertNotAborted();
+      },
+    });
+    if (res.alreadyBlocked) return { status: 'blocked', text: '已經封鎖過' };
+    if (res.blockedViaShortcut) return { status: 'done', text: `已檢舉（${shortLabel}）＋已封鎖` };
+    const text = withReport ? `已檢舉（${shortLabel}）＋${res.text}` : res.text;
+    return { status: res.status, text };
   }
 
   async function run(withReport) {
@@ -2929,53 +2996,49 @@
     render();
 
     const maxAttempts = state.stepMode && !state.auto ? 1 : 1 + (state.autoRetries || 0);
-    let lastErr = null;
+    const progress = { reported: false, attempts: 0 };
+    runEpoch = abortEpoch;
 
     try {
-      for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-        try {
-          const result = await executeSingleAttempt(withReport, chosenReasonId);
-          setStage(4);
-          recordDone(h, result.status, result.text, {
-            updateCooldown: true,
-            resetFailures: true,
-            countAction: true,
-          });
-          addLog(`@${h} ${result.text}${attempt > 1 ? `（第 ${attempt} 次重試成功）` : ''}`, 'ok');
-          render();
+      const result = await executeAttempts(withReport, chosenReasonId, maxAttempts, progress, h);
+      setStage(4);
+      recordDone(h, result.status, result.text, {
+        updateCooldown: true,
+        resetFailures: true,
+        countAction: true,
+      });
+      addLog(`@${h} ${result.text}${progress.attempts > 1 ? `（第 ${progress.attempts} 次重試成功）` : ''}`, 'ok');
+      render();
 
-          const peek = pickNextHandle(state.queue, state.done, state.whitelist, h);
-          if (peek.handle) {
-            const delayMs = randomBetween(1100, 2000);
-            msg(`完成！下次冷卻 ${Math.round(state.nextCooldownMs / 1000)} 秒，即將跳下一個…`, 'ok');
-            await sleep(delayMs);
-            next();
-          } else {
-            if (state.auto) setAuto(false, '佇列已全部處理完成，自動模式已停止');
-            else msg('完成（佇列已無其他待處理帳號）', 'ok');
-          }
-          return;
-        } catch (err) {
-          lastErr = err;
-          if (err instanceof UserCancelledError || err instanceof RateLimitError) throw err;
-          await dismissOverlays();
-          if (attempt < maxAttempts) {
-            addLog(`@${h} 第 ${attempt} 次失敗（${err.message}），1.2 秒後自動重試…`, 'warn');
-            msg(`遇暫時錯誤，1.2 秒後自動重試（${attempt}/${maxAttempts - 1}）…`, 'warn');
-            await sleep(1200);
-          }
-        }
+      const peek = pickNextHandle(state.queue, state.done, state.whitelist, h);
+      if (peek.handle) {
+        const delayMs = randomBetween(1100, 2000);
+        msg(`完成！下次冷卻 ${Math.round(state.nextCooldownMs / 1000)} 秒，即將跳下一個…`, 'ok');
+        await sleep(delayMs);
+        next();
+      } else {
+        if (state.auto) setAuto(false, '佇列已全部處理完成，自動模式已停止');
+        else msg('完成（佇列已無其他待處理帳號）', 'ok');
       }
-      throw lastErr;
+      return;
     } catch (e) {
       lastErrorSummary = e.message;
+      await dismissOverlays();
+      const reportedNote = progress.reported ? '已檢舉，但封鎖' : '';
       if (e instanceof UserCancelledError) {
+        if (progress.reported) {
+          recordDone(h, 'failed', `失敗：已檢舉，封鎖被中止（${e.message}）`, { updateCooldown: true, countAction: true });
+          addLog(`@${h} 已檢舉，封鎖被中止：${e.message}`, 'warn');
+        }
         msg(e.message, 'warn');
       } else if (e instanceof RateLimitError) {
+        if (progress.reported) {
+          recordDone(h, 'failed', `失敗：已檢舉，封鎖遇限流（${e.message}）`, { updateCooldown: true, countAction: true });
+        }
         addLog(`⚠ 限流熔斷：${e.message}`, 'err');
         setAuto(false, `⚠ ${e.message} — 已立即停止自動模式保護帳號！`);
       } else if (state.auto) {
-        recordDone(h, 'failed', `失敗：${e.message}`);
+        recordDone(h, 'failed', `失敗：${reportedNote}${e.message}`, { updateCooldown: true, countAction: true });
         let failures = 0;
         saveState((s) => {
           failures = (s.consecutiveFailures || 0) + 1;
@@ -2992,8 +3055,15 @@
           next();
         }
       } else {
-        addLog(`@${h} 失敗：${e.message}`, 'err');
-        msg(e.message, 'err');
+        // Manual failures still touched Threads: start the cooldown and count toward the hourly limit
+        saveState((s) => ({
+          ...s,
+          lastAction: Date.now(),
+          nextCooldownMs: computeNextCooldownMs(s.cooldownMinSec, s.cooldownMaxSec),
+          actionTimestamps: [...(s.actionTimestamps || []), Date.now()].slice(-200),
+        }));
+        addLog(`@${h} ${reportedNote}失敗：${e.message}`, 'err');
+        msg(`${reportedNote}${e.message}`, 'err');
       }
     } finally {
       clearStepPrompt(false);
@@ -3038,6 +3108,7 @@
 
     if (e.key === 'Escape') {
       if (pendingStepResolve) { clearStepPrompt(false); return; }
+      if (busy) { requestAbort(); if (state.auto) setAuto(false, '已按 Esc 停止自動模式並中止進行中的操作'); else msg('已按 Esc，中止進行中的操作…', 'warn'); return; }
       if (grabbingFans) { stopGrabbing = true; msg('正在停止抓粉絲…', 'warn'); return; }
       if (state.auto) { setAuto(false, '已按 Esc 停止自動模式'); return; }
     }
@@ -3056,8 +3127,9 @@
     const k = e.key.toLowerCase();
     if (k === 'j') next();
     else if (k === 'k') skip();
-    else if (k === 'r' && !state.auto) run(true);
-    else if (k === 'b' && !state.auto) run(false);
+    // Irreversible actions require Shift to avoid accidental single-key triggers
+    else if (k === 'r' && e.shiftKey && !state.auto) run(true);
+    else if (k === 'b' && e.shiftKey && !state.auto) run(false);
   });
 
   // =========================================================================
