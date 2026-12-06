@@ -577,3 +577,20 @@ test('parseBackupJson only overrides fields present in the backup', () => {
   assert.equal(r.auto, false);
   assert.equal(r.autoOwner, '');
 });
+
+test('reported map survives retryFailed, merges across tabs, and drops invalid entries', () => {
+  const s = core.migrateState({
+    done: { aaa: { status: 'failed', text: '失敗：已檢舉，但封鎖失敗', at: 5 } },
+    reported: { AAA: 5, 'bad handle!': 7, bbb: 'x' },
+  });
+  assert.deepEqual(s.reported, { aaa: 5 });
+  const retried = core.retryFailed(s.done);
+  assert.equal(retried.retried, 1);
+  assert.deepEqual({ ...s, done: retried.done }.reported, { aaa: 5 });
+
+  const merged = core.mergeState({ reported: { aaa: 5 }, updatedAt: 1 }, { reported: { aaa: 9, ccc: 3 }, updatedAt: 2 });
+  assert.deepEqual(merged.reported, { aaa: 9, ccc: 3 });
+
+  const backup = core.parseBackupJson(core.serializeBackupJson(s), core.defaultState());
+  assert.deepEqual(backup.reported, { aaa: 5 });
+});

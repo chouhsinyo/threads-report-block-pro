@@ -455,6 +455,7 @@
       enabled: true,
       queue: [],
       done: {},
+      reported: {},
       whitelist: [],
       reason: REASONS[0].id,
       autoMatchReason: false,
@@ -542,6 +543,16 @@
       ? [...new Set(raw.whitelist.map(normalizeHandle).filter(Boolean))]
       : [];
 
+    // handle -> timestamp of a confirmed report; survives "retry failed" so a report is never sent twice
+    const reported = {};
+    if (raw.reported && typeof raw.reported === 'object') {
+      for (const [k, v] of Object.entries(raw.reported)) {
+        const handle = normalizeHandle(k);
+        const at = Number(v);
+        if (handle && Number.isFinite(at) && at > 0) reported[handle] = at;
+      }
+    }
+
     const cooldownMinSec = clampNumber(raw.cooldownMinSec, MIN_COOLDOWN_SEC, 300, base.cooldownMinSec);
     const cooldownMaxSec = clampNumber(raw.cooldownMaxSec, cooldownMinSec, 600, Math.max(cooldownMinSec, base.cooldownMaxSec));
     const now = Date.now();
@@ -559,6 +570,7 @@
       enabled,
       queue,
       done,
+      reported,
       whitelist,
       reason: resolveReason(raw.reason).id,
       autoMatchReason: Boolean(raw.autoMatchReason),
@@ -609,6 +621,10 @@
     }
 
     const whitelist = [...new Set([...primary.whitelist, ...secondary.whitelist])];
+    const reported = { ...secondary.reported };
+    for (const [h, at] of Object.entries(primary.reported)) {
+      reported[h] = Math.max(at, reported[h] || 0);
+    }
     const tsSet = [...new Set([...primary.actionTimestamps, ...secondary.actionTimestamps])]
       .sort((a, b) => a - b)
       .slice(-200);
@@ -621,6 +637,7 @@
       updatedAt: Math.max(local.updatedAt || 0, remote.updatedAt || 0),
       queue: [...queueMap.values()],
       done,
+      reported,
       whitelist,
       actionTimestamps: tsSet,
       logs: primary.logs.length ? primary.logs : secondary.logs,
@@ -840,6 +857,7 @@
           enabled: s.enabled,
           queue: s.queue,
           done: s.done,
+          reported: s.reported,
           whitelist: s.whitelist,
           reason: s.reason,
           autoMatchReason: s.autoMatchReason,
@@ -2855,7 +2873,7 @@
     delete clearBtn.dataset.armed;
     clearBtn.textContent = '清空';
     clearBtn.classList.remove('trb-btn-warn');
-    saveState((s) => ({ ...s, queue: [], done: {}, auto: false, consecutiveFailures: 0 }), { replace: true });
+    saveState((s) => ({ ...s, queue: [], done: {}, reported: {}, auto: false, autoOwner: '', consecutiveFailures: 0 }), { replace: true });
     addLog('清空佇列與處理紀錄', 'warn');
     render();
     msg('已清空佇列與紀錄，並關閉自動模式', 'info');
@@ -2988,9 +3006,14 @@
       withReport,
       maxAttempts,
       progress,
-      report: () => {
+      report: async () => {
         msg(`檢舉中（${shortLabel}）…`, 'info');
-        return doReportWizard(reasonId, { allowBlockShortcut: true });
+        const rep = await doReportWizard(reasonId, { allowBlockShortcut: true });
+        if (!rep.alreadyBlocked) {
+          // Persist immediately so a later "retry failed" or page reload never reports again
+          saveState((s) => ({ ...s, reported: { ...s.reported, [h]: Date.now() } }));
+        }
+        return rep;
       },
       block: () => {
         msg('封鎖並驗證中…', 'info');
@@ -3068,7 +3091,9 @@
     render();
 
     const maxAttempts = state.stepMode && !state.auto ? 1 : 1 + (state.autoRetries || 0);
-    const progress = { reported: false, attempts: 0 };
+    const previouslyReported = Boolean(withReport && state.reported && state.reported[h]);
+    const progress = { reported: previouslyReported, attempts: 0 };
+    if (previouslyReported) addLog(`@${h} 先前已檢舉過，這次只補做封鎖`, 'info');
     runEpoch = abortEpoch;
 
     try {
