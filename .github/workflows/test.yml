@@ -14,10 +14,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+      - name: Verify committed extension artifacts are in sync
+        run: npm run check:sync
       - name: Build extension, lint & run unit tests
         run: npm run check
-      - name: Fail if generated files are out of sync with the userscript
-        run: git diff --exit-code -- extension/content.js extension/manifest.json package.json
       - name: Upload Chrome Web Store ZIP artifact
         uses: actions/upload-artifact@v4
         with:

@@ -469,128 +469,140 @@ test('extension/manifest.json is valid MV3, minimal permissions, background work
   assert.equal(fs.existsSync(path.join(root, 'extension', 'background.js')), true);
 });
 
-test('runReportBlockAttempts never re-submits a report when only the block step is retried', async () => {
-  let reports = 0;
-  let blocks = 0;
-  const progress = { reported: false, attempts: 0 };
-  const res = await core.runReportBlockAttempts({
-    withReport: true,
-    maxAttempts: 3,
-    progress,
-    report: async () => { reports += 1; return { alreadyBlocked: false, blockedViaShortcut: false }; },
-    block: async () => {
-      blocks += 1;
-      if (blocks < 3) throw new Error('block not verified');
-      return { status: 'done', text: '已封鎖' };
+test('parseBackupJson preserves queue and done when importing whitelist-only backup', () => {
+  const current = core.migrateState({
+    queue: [
+      { handle: 'spam1', note: 'ad', addedAt: 100 },
+      { handle: 'spam2', note: 'bot', addedAt: 200 },
+    ],
+    done: { spam1: { status: 'done', text: '已封鎖', at: 300 } },
+    whitelist: ['old_friend'],
+    auto: true,
+    updatedAt: 500,
+  });
+
+  const imported = core.parseBackupJson(JSON.stringify({ whitelist: ['@new_friend'] }), current);
+  assert.equal(imported.queue.length, 2);
+  assert.deepEqual(imported.queue.map((q) => q.handle), ['spam1', 'spam2']);
+  assert.equal(imported.done.spam1.status, 'done');
+  assert.deepEqual(imported.whitelist, ['new_friend']);
+  assert.equal(imported.auto, false);
+  assert.equal(imported.autoLock, null);
+});
+
+test('cross-tab autoLock prevents concurrent multi-tab execution and supports TTL expiry', () => {
+  const t0 = 100000;
+  const first = core.tryAcquireTabLock(null, 'tab_A', '@target1', t0, 90000);
+  assert.equal(first.acquired, true);
+  assert.equal(first.lock.tabId, 'tab_A');
+  assert.equal(first.lock.handle, 'target1');
+
+  // Another tab cannot acquire while lock is active
+  assert.equal(core.isTabLockHeldByOther(first.lock, 'tab_B', t0 + 10000), true);
+  const blocked = core.tryAcquireTabLock(first.lock, 'tab_B', '@target2', t0 + 10000, 90000);
+  assert.equal(blocked.acquired, false);
+  assert.equal(blocked.lock.tabId, 'tab_A');
+
+  // Same tab can renew its own lock
+  assert.equal(core.isTabLockHeldByOther(first.lock, 'tab_A', t0 + 10000), false);
+  const renewed = core.tryAcquireTabLock(first.lock, 'tab_A', '@target1', t0 + 10000, 90000);
+  assert.equal(renewed.acquired, true);
+
+  // Another tab can take over after TTL expires
+  assert.equal(core.isTabLockHeldByOther(first.lock, 'tab_B', t0 + 95000), false);
+  const takeover = core.tryAcquireTabLock(first.lock, 'tab_B', '@target2', t0 + 95000, 90000);
+  assert.equal(takeover.acquired, true);
+  assert.equal(takeover.lock.tabId, 'tab_B');
+});
+
+test('shouldApplyRemoteState ignores own write echoes and older remote snapshots', () => {
+  const local = core.migrateState({ updatedAt: 2000, auto: true, lastWriterTabId: 'tab_A' });
+
+  // Self echo (even if newer or same timestamp) is ignored
+  const selfEcho = core.migrateState({ updatedAt: 2000, auto: false, lastWriterTabId: 'tab_A' });
+  assert.equal(core.shouldApplyRemoteState(local, selfEcho, 'tab_A'), false);
+
+  // Stale older snapshot from another tab is ignored even when remote.auto === false
+  const olderRemote = core.migrateState({ updatedAt: 1500, auto: false, lastWriterTabId: 'tab_B' });
+  assert.equal(core.shouldApplyRemoteState(local, olderRemote, 'tab_A'), false);
+
+  // Strictly newer snapshot from another tab is applied
+  const newerRemote = core.migrateState({ updatedAt: 2500, auto: false, lastWriterTabId: 'tab_B' });
+  assert.equal(core.shouldApplyRemoteState(local, newerRemote, 'tab_A'), true);
+});
+
+test('popup.js buildPopupStatePatch stamps popup writer ID & monotonic updatedAt so active tab never drops Popup toggles', () => {
+  const popup = require('../extension/popup.js');
+  const activeTabState = core.migrateState({
+    updatedAt: 5000,
+    enabled: true,
+    auto: true,
+    lastWriterTabId: 'tab_A',
+    autoLock: { tabId: 'tab_A', handle: 'spammer', expiresAt: 999999 },
+  });
+
+  // Even if Popup clock <= activeTabState.updatedAt, updatedAt advances monotonically
+  const disabledPatch = popup.buildPopupStatePatch(
+    activeTabState,
+    { enabled: false, auto: false, autoLock: null },
+    4000
+  );
+  assert.equal(disabledPatch.lastWriterTabId, 'popup');
+  assert.equal(disabledPatch.updatedAt, 5001);
+  assert.equal(disabledPatch.autoLock, null);
+  assert.equal(core.shouldApplyRemoteState(activeTabState, core.migrateState(disabledPatch), 'tab_A'), true);
+
+  const summary = popup.summarizeState(
+    {
+      enabled: true,
+      auto: true,
+      queue: [
+        { handle: 'Pending_1' },
+        { handle: 'Done_1' },
+        { handle: 'Fail_1' },
+        { handle: 'WL_1' },
+      ],
+      done: {
+        done_1: { status: 'done', text: '已封鎖', at: 1 },
+        fail_1: { status: 'failed', text: '失敗', at: 2 },
+      },
+      whitelist: ['wl_1'],
+      autoLock: { tabId: 'tab_A', handle: 'pending_1', expiresAt: 10000 },
     },
-  });
-  assert.equal(reports, 1);
-  assert.equal(blocks, 3);
-  assert.equal(progress.reported, true);
-  assert.equal(progress.attempts, 3);
-  assert.deepEqual(res, { status: 'done', text: '已封鎖' });
-});
-
-test('runReportBlockAttempts retries the report only when it has not succeeded yet', async () => {
-  let reports = 0;
-  const progress = { reported: false, attempts: 0 };
-  const res = await core.runReportBlockAttempts({
-    withReport: true,
-    maxAttempts: 2,
-    progress,
-    report: async () => {
-      reports += 1;
-      if (reports === 1) throw new Error('wizard timeout');
-      return { alreadyBlocked: false, blockedViaShortcut: true };
-    },
-    block: async () => { throw new Error('block must not run after shortcut block'); },
-  });
-  assert.equal(reports, 2);
-  assert.deepEqual(res, { status: 'done', blockedViaShortcut: true });
-});
-
-test('runReportBlockAttempts stops immediately on fatal errors and surfaces the last error', async () => {
-  class Fatal extends Error {}
-  let blocks = 0;
-  const progress = { reported: false, attempts: 0 };
-  await assert.rejects(
-    core.runReportBlockAttempts({
-      withReport: false,
-      maxAttempts: 3,
-      progress,
-      report: async () => { throw new Error('report must not run'); },
-      block: async () => { blocks += 1; throw new Fatal('rate limited'); },
-      isFatal: (e) => e instanceof Fatal,
-    }),
-    /rate limited/
+    5000
   );
-  assert.equal(blocks, 1);
-
-  let tries = 0;
-  await assert.rejects(
-    core.runReportBlockAttempts({
-      withReport: false,
-      maxAttempts: 2,
-      progress: { reported: false, attempts: 0 },
-      report: async () => ({}),
-      block: async () => { tries += 1; throw new Error(`fail ${tries}`); },
-    }),
-    /fail 2/
-  );
-  await assert.rejects(
-    core.runReportBlockAttempts({ withReport: false, maxAttempts: 1, report: async () => ({}), block: async () => ({}) }),
-    /progress object is required/
-  );
-});
-
-test('migrateState keeps autoOwner/writer strings and drops invalid ones', () => {
-  const s = core.migrateState({ auto: true, autoOwner: 'tab-1', writer: 'popup' });
-  assert.equal(s.autoOwner, 'tab-1');
-  assert.equal(s.writer, 'popup');
-  const bad = core.migrateState({ autoOwner: 42, writer: { x: 1 } });
-  assert.equal(bad.autoOwner, '');
-  assert.equal(bad.writer, '');
-  assert.equal(core.defaultState().autoOwner, '');
-});
-
-test('popup writes are tagged as popup so tabs never treat them as their own echo', () => {
-  const src = fs.readFileSync(path.resolve(__dirname, '..', 'extension', 'popup.js'), 'utf8');
-  const sets = src.match(/const next = \{[\s\S]*?\};/g) || [];
-  assert.equal(sets.length, 2);
-  for (const block of sets) assert.match(block, /writer: 'popup'/);
-});
-
-test('parseBackupJson only overrides fields present in the backup', () => {
-  const cur = core.migrateState({
-    queue: [{ handle: 'aaa' }, { handle: 'bbb' }],
-    done: { aaa: { status: 'done', text: '已封鎖', at: 1 } },
-    cooldownMinSec: 30,
-    cooldownMaxSec: 60,
-    whitelist: ['me'],
+  assert.deepEqual(summary, {
+    pending: 1,
+    done: 1,
+    fail: 1,
+    rate: '50%',
+    auto: true,
+    enabled: true,
+    activeHandle: 'pending_1',
   });
-  const r = core.parseBackupJson(JSON.stringify({ data: { whitelist: ['friend'] } }), cur);
-  assert.equal(r.queue.length, 2);
-  assert.equal(Object.keys(r.done).length, 1);
-  assert.equal(r.cooldownMinSec, 30);
-  assert.equal(r.cooldownMaxSec, 60);
-  assert.deepEqual(r.whitelist, ['friend']);
-  assert.equal(r.auto, false);
-  assert.equal(r.autoOwner, '');
 });
 
-test('reported map survives retryFailed, merges across tabs, and drops invalid entries', () => {
-  const s = core.migrateState({
-    done: { aaa: { status: 'failed', text: '失敗：已檢舉，但封鎖失敗', at: 5 } },
-    reported: { AAA: 5, 'bad handle!': 7, bbb: 'x' },
-  });
-  assert.deepEqual(s.reported, { aaa: 5 });
-  const retried = core.retryFailed(s.done);
-  assert.equal(retried.retried, 1);
-  assert.deepEqual({ ...s, done: retried.done }.reported, { aaa: 5 });
+test('matchBlockActionText and matchReportActionText match Meta A/B handle-suffixed menu labels without false positives', () => {
+  assert.equal(core.matchBlockActionText('封鎖'), true);
+  assert.equal(core.matchBlockActionText('封鎖 @bot_123'), true);
+  assert.equal(core.matchBlockActionText('Block @bot_123'), true);
+  assert.equal(core.matchBlockActionText('拉黑 @bot_123'), true);
+  assert.equal(core.matchBlockActionText('解除封鎖'), false);
+  assert.equal(core.matchBlockActionText('Unblock @bot_123'), false);
 
-  const merged = core.mergeState({ reported: { aaa: 5 }, updatedAt: 1 }, { reported: { aaa: 9, ccc: 3 }, updatedAt: 2 });
-  assert.deepEqual(merged.reported, { aaa: 9, ccc: 3 });
-
-  const backup = core.parseBackupJson(core.serializeBackupJson(s), core.defaultState());
-  assert.deepEqual(backup.reported, { aaa: 5 });
+  assert.equal(core.matchReportActionText('檢舉'), true);
+  assert.equal(core.matchReportActionText('檢舉 @bot_123'), true);
+  assert.equal(core.matchReportActionText('Report @bot_123'), true);
+  assert.equal(core.matchReportActionText('檢舉個人檔案'), true);
+  assert.equal(core.matchReportActionText('封鎖 @bot_123'), false);
+  assert.equal(core.matchReportActionText('取消'), false);
 });
+
+test('followActionPattern recognizes private-account requested follow labels across locales', () => {
+  for (const label of ['追蹤', '追蹤中', '已要求', '已提出要求', '已送出要求', '已请求', 'Follow', 'Following', 'Requested']) {
+    assert.equal(core.UI_TEXT.followActionPattern.test(label), true, `Expected followActionPattern to match "${label}"`);
+  }
+  assert.equal(core.UI_TEXT.followActionPattern.test('解除封鎖'), false);
+});
+
+

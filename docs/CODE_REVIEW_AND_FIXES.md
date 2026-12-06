@@ -1,0 +1,117 @@
+# 程式碼審查報告與修正紀錄 / Code Review Report & Fix Log (`v2.3.0`)
+
+**繁體中文** · [English](#english)
+
+---
+
+<a id="繁體中文"></a>
+## 繁體中文
+
+### 第二輪深度審查與背景分頁執行升級（`v2.3.0`，基準：`v2.2.3` / `db411f3`）
+
+在 `v2.2.3` 發佈後進行二次全面審查，發現 **1 項 Critical 回歸問題**、**6 項穩定性改進**，並同步實作**背景分頁不中斷持續執行**架構（零額外權限，維持 `storage` 單一權限）。
+
+#### 1. 背景分頁持續執行架構（免切換分頁）
+- **痛點**：Chrome 對背景分頁的 `setTimeout` / `setInterval` 會在 5 分鐘後節流至每分鐘最多 1 次，且 Chrome Memory Saver 可能自動休眠回收背景分頁，導致使用者切去其他分頁後自動模式幾乎停擺。
+- **解方**：
+  1. **`extension/background.js` 心跳中樞**：建立 `chrome.runtime.onConnect` 長連線 Port（`trb-bg-keepalive`），僅在有活躍任務（自動模式／執行中／抓粉絲）時每 `400ms` 發送 `TRB_TICK`，完全不需新增任何 Manifest 權限；任務結束即自動斷開並停止計時（閒置零耗電）。
+  2. **防分頁休眠回收**：連線期間自動呼叫 `chrome.tabs.update(tabId, { autoDiscardable: false })` 防止 Chrome Memory Saver 回收執行中的 Threads 分頁，結束或斷線時自動恢復 `true`。
+  3. **心跳驅動雙軌計時與零延遲重連**：`sleep()`、`grabSleep()`、`pendingJump` 跳頁延遲與 `autoLock` 心跳續約皆同步由 `TRB_TICK` 驅動；每 15 秒回傳 `TRB_KEEPALIVE_PING` 重置 MV3 Service Worker 30 秒閒置逾時；5 分鐘 Port 正常回收時以 microtask 0ms 立即重連（避免背景分頁 `setTimeout` 被節流 60 秒）。
+  4. **背景載入耐心與即時回前景刷新**：背景分頁受網路降權時自動放寬主頁載入等待上限至 18 秒（前景 10 秒），並在 `visibilitychange` 切回前景時立即執行 `autoTick()` 與重繪。
+
+#### 2. 審查發現與修正清單（7 項）
+
+| # | 嚴重度 | 問題描述 | 修正內容 |
+|---|---|---|---|
+| **R1** | **Critical** | **Popup 總開關與緊急停止在活躍分頁失效（`v2.2.3` 回歸）**：`v2.2.3` 新增 `shouldApplyRemoteState()` 過濾自身 `lastWriterTabId`，但 `extension/popup.js` 仍使用 `...cur` 保留活躍分頁的 `lastWriterTabId`，導致正在執行自動模式的 Threads 分頁把 Popup 的停用／緊急停止當成自身回音而忽略。 | `extension/popup.js` 新增 `buildPopupStatePatch()`，寫入時明確標記 `lastWriterTabId: 'popup'`、單調遞增 `updatedAt`，停用或緊急停止時同步清除 `autoLock: null`；補上 `chrome.runtime.lastError` 錯誤提示，並於 Popup 新增失敗計數與即時鎖定對象顯示。 |
+| **R2** | **High** | **跨分頁鎖同時搶跑競態**：兩分頁同時讀取舊記憶體 `state.autoLock` 並寫入 `chrome.storage.local` 可能同時進入 `run()`。 | `run()` 改為先非同步讀取最新 `chrome.storage.local`（`readFreshStoredState()`），寫鎖後等待 70～140ms 進行樂觀 CAS 二次複驗，若已被他頁搶先則主動退讓。 |
+| **R3** | **High** | **自動失敗延遲跳頁被中止時拋出未捕捉 Promise 例外**：`catch (e)` 內 `await sleep(1500)` 在使用者停用或按 `Esc` 時 reject 未被捕捉。 | 將 `catch` 內的 1.5 秒延遲包入獨立 `try/catch`，並確認未中止且仍處於自動模式才跳下一頁。 |
+| **R4** | **Medium** | **Meta A/B 選單文案與私密帳號相容性**：部分帳號選單顯示 `封鎖 @handle` / `Block @handle` / `檢舉 @handle`，或私密帳號按鈕顯示 `已要求` / `已提出要求` / `已送出要求`。 | 新增 `matchBlockActionText()`、`matchReportActionText()` 支援精確與帶 `@handle` 後綴格式，同時嚴格排除 `解除封鎖`/`Unblock`；擴充 `followActionPattern` 涵蓋繁簡私密帳號已要求文案。 |
+| **R5** | **Medium** | **抓粉絲中止延遲與換頁殘留**：`grabFollowers()` 使用原始 `setTimeout` 等待 1.1～1.75 秒，按 `Esc`、停用或換頁需等完整輪迴才能停下。 | 改用可即時喚醒的 `grabSleep()` 與 `abortGrabWait()`，且迴圈條件檢查 `state.enabled && currentHandle() === target`，按 `Esc`、停用或 SPA 換頁即刻中止。 |
+| **R6** | **Medium** | **單筆結算連環多次寫入 storage**：`recordDone()` 後緊接修改 `consecutiveFailures` 與 `addLog()`，單次結算最多觸發 3～4 次 `chrome.storage.local.set`。 | 將 `incrementFailure`、`logText`、`logLevel` 整合進 `recordDone()` 與 `setAuto()` 單次原子 `saveState()` 寫入，大幅減少跨分頁事件噪音。 |
+| **R7** | **Low** | **README 殘留油猴連結與 `STORE_LISTING.md` 版本過舊**。 | 依規範統一 `README.md` 僅提供 30 秒 ZIP 下載載入流程、補齊 `v2.3.0` 中英文說明與 `STORE_LISTING.md` 版本同步，並補上 `popup.js` 與 Meta A/B 匹配的單元測試（27/27 全數通過）。 |
+
+---
+
+### 第一輪審查紀錄（`v2.2.3`，基準：`v2.2.2` / `a15c3d9`）
+
+本次全面審查針對核心邏輯、XSS／CSV 防護與執行編排層進行檢視：
+- **優點**：核心解析、正規化、XSS 跳脫、CSV 公式注入防護與狀態機邏輯架構清晰且有單元測試覆蓋。
+- **風險集中點**：尚未測試的**執行編排層（Orchestration）**、**跨分頁同步**與 **CI 產物驗證**，共發現 **3 項 High** 與 **6 項 Medium** 問題。
+- **修正進度**：9 項問題已於 commit `914e91d` 全數修正，並補齊單元測試與 CI 同步檢查，打包發佈為 **`v2.2.3`**。
+
+#### High 嚴重度修正（3 項）
+
+| # | 問題描述 | 原本風險 | 修正內容 |
+|---|---|---|---|
+| **H1** | **重試會重送檢舉** | 檢舉成功後若封鎖驗證失敗，重試迴圈會從頭再跑一次檢舉精靈（預設 `autoRetries=1`，預設設定下即會觸發）。 | 在 `run()` 追蹤 `alreadyReported` 並傳入 `executeSingleAttempt()` 的 `onReported` 回呼；檢舉精靈完成後即標記，後續重試僅執行 `doBlock()`，絕不重複送出檢舉。 |
+| **H2** | **多分頁同時跑自動模式** | `auto` 透過 `storage` 跨分頁共用，但 `busy` 僅存在各自記憶體，導致多個分頁同時執行甚至重複操作同一個帳號。 | 於核心層新增跨分頁互斥鎖 `autoLock`（`tryAcquireTabLock` / `isTabLockHeldByOther`，TTL 90 秒、每 15 秒續約，並於 `finally`、`pagehide`、`beforeunload` 釋放）；`run()` 與自動輪詢皆檢查鎖定狀態。 |
+| **H3** | **失敗不計冷卻與每小時上限** | 自動模式失敗時呼叫 `recordDone()` 未開啟冷卻與計數，1.5 秒後立即跳下一個帳號；遇 Threads 改版或介面語言不支援時會連續快速重擊。 | 自動模式與手動模式失敗皆更新 `lastAction`、`nextCooldownMs` 與 `actionTimestamps`（`{ updateCooldown: true, countAction: true }`），確保失敗後同樣受隨機冷卻與每小時上限保護。 |
+
+#### Medium 嚴重度修正（6 項）
+
+| # | 問題描述 | 原本風險 | 修正內容 |
+|---|---|---|---|
+| **M1** | **停用／`Esc` 不會中止進行中的點擊** | 停用擴充或按 `Esc` 只改狀態旗標，正在進行的 `sleep`、`waitFor` 與 `smartClick` 仍會繼續執行完畢。 | 新增 `activeRunController`、`abortActiveRun()` 與 `checkAborted()`，將 `sleep` 改為可即時中斷的 Promise，並於 `smartClick()` 與 `waitFor()` 每輪檢查中止狀態；停用、按 `Esc`、停止自動模式或 SPA 換頁皆立即中斷。 |
+| **M2** | **單鍵 `r`/`b` 不經確認直接執行** | 瀏覽頁面時誤按單鍵 `r` 或 `b` 就會立刻送出檢舉或封鎖。 | 改為 **2.5 秒內連按兩次確認**機制（首次按下顯示提醒，再按一次才執行；按 `Esc` 或換頁自動解除）。 |
+| **M3** | **匯入只含白名單的備份會清空佇列和紀錄** | `parseBackupJson()` 直接以 `migrateState(payload)` 覆蓋整個狀態，未提供 `queue`/`done` 的局部備份會把既有佇列（例如 2 筆 → 0 筆）與紀錄全部清空。 | 改寫 `parseBackupJson()`，僅覆寫備份 JSON 中實際有提供的欄位，未提供的 `queue`、`done` 與既有設定完整保留，同時一律關閉 `auto` 與清除 `autoLock`。 |
+| **M4** | **`onChanged` 套用自身較舊的寫入回音** | `chrome.storage.onChanged` 條件包含 `remote.auto === false` 且未區分寫入來源，導致本分頁較舊的非同步寫入回音蓋掉較新的本地狀態。 | 每次寫入皆標記 `lastWriterTabId` 與單調遞增 `updatedAt`，由核心純函式 `shouldApplyRemoteState()` 過濾本分頁回音，且僅套用 `updatedAt` 嚴格較新的遠端變更。 |
+| **M5** | **storage 寫入失敗完全靜默** | `chrome.storage.local.set` 未檢查 `chrome.runtime.lastError`，且 `catch {}` 吞掉所有錯誤。 | 在 `writeStoredState()` 補上 `chrome.runtime.lastError` 回呼檢查與 `GM_setValue`/`localStorage` 例外捕捉，統一由 `onStorageWriteError()` 記錄 `console.warn` 並顯示節流錯誤提示。 |
+| **M6** | **CI 先跑 build 抓不到產物不同步** | CI 直接執行 `npm run check`（內含 `build:ext`）會先覆寫 `extension/content.js`，導致忘記提交同步產物的 PR 也能通過 CI。 | `scripts/build-extension.js` 新增 `--check` 唯讀檢查模式、`package.json` 新增 `npm run check:sync`，並在 `.github/workflows/test.yml` 先跑 `npm run check:sync` 再執行建置與測試。 |
+
+---
+
+<a id="english"></a>
+## English
+
+### Round 2 Deep Audit & Background-Tab Execution Upgrade (`v2.3.0`, Audited Baseline: `v2.2.3` / `db411f3`)
+
+A follow-up audit of `v2.2.3` uncovered **1 Critical regression** and **6 reliability improvements**, shipped alongside **uninterrupted background-tab execution** with zero additional Manifest permissions (`storage` only).
+
+#### 1. Uninterrupted Background-Tab Execution Architecture
+- **Problem**: Chromium throttles `setTimeout`/`setInterval` in hidden tabs to once per minute after 5 minutes, and Chrome Memory Saver may discard idle background tabs, stalling Auto Mode when the user switches away.
+- **Solution**:
+  1. **MV3 Service Worker Tick Hub (`extension/background.js`)**: Maintains a `trb-bg-keepalive` Port only while work is active (`state.auto || busy || grabbingFans`), pumping `TRB_TICK` every `400ms` with zero extra permissions and stopping completely when idle.
+  2. **Tab Discard Protection**: Calls `chrome.tabs.update(tabId, { autoDiscardable: false })` while active and restores `true` on disconnect so Chrome Memory Saver won't unload the active Threads tab.
+  3. **Tick-Driven Timers & Zero-Delay Port Reconnect**: `sleep()`, `grabSleep()`, `pendingJump`, and `autoLock` renewal are all flushed on `TRB_TICK`. Content scripts send an inbound `TRB_KEEPALIVE_PING` every 15s to reset the MV3 Service Worker 30s idle timer, and reconnect via microtask (`0ms`) on Chrome's 5-minute port recycle (never delayed by 60s background `setTimeout` throttling).
+  4. **Background Load Patience**: Extends profile load wait to 18s when `document.hidden === true` (10s in foreground) and triggers an immediate `autoTick()` + render on `visibilitychange`.
+
+#### 2. Audit Findings & Fixes (7)
+
+| # | Severity | Issue | Fix Applied |
+|---|---|---|---|
+| **R1** | **Critical** | **Popup Master Switch & Emergency Stop ignored by active tab (`v2.2.3` regression)**: `shouldApplyRemoteState()` filtered self-echoes by `lastWriterTabId`, but `extension/popup.js` spread `...cur` keeping the active tab's `lastWriterTabId`, causing the running tab to discard Popup writes. | Added `buildPopupStatePatch()` in `extension/popup.js` stamping `lastWriterTabId: 'popup'`, strictly monotonic `updatedAt`, and `autoLock: null` on disable/stop; added `chrome.runtime.lastError` handling plus failure count and live locked `@handle` display. |
+| **R2** | **High** | **Cross-tab lock acquisition race**: Two tabs reading stale in-memory `state.autoLock` could enter `run()` simultaneously. | Read fresh `chrome.storage.local` (`readFreshStoredState()`) before locking and perform an optimistic 70–140ms post-write CAS verification, yielding cleanly if another tab won. |
+| **R3** | **High** | **Unhandled rejection on aborted failure jump**: `await sleep(1500)` inside `run()`'s `catch` block rejected unhandled if the user aborted during the delay. | Wrapped the 1.5s post-failure jump delay in its own `try/catch` and verified the run was not aborted before calling `next()`. |
+| **R4** | **Medium** | **Meta A/B handle-suffixed menus & private accounts**: Some locales/experiments show `Block @handle` / `封鎖 @handle` / `Report @handle`, and private accounts show `已要求` / `已提出要求` / `已送出要求`. | Added `matchBlockActionText()` and `matchReportActionText()` supporting exact and `@handle`-suffixed labels while excluding `Unblock`/`解除封鎖`; expanded `followActionPattern` for private-account requested states. |
+| **R5** | **Medium** | **Delayed follower-grab abort**: `grabFollowers()` waited on raw `setTimeout`, delaying stop on `Esc`, disable, or navigation. | Switched to immediately cancellable `grabSleep()` + `abortGrabWait()` and checked `state.enabled && currentHandle() === target` each loop iteration. |
+| **R6** | **Medium** | **Redundant back-to-back storage writes**: Completing or failing a handle triggered 3–4 separate `saveState()` writes. | Batched `incrementFailure`, `logText`, and `logLevel` into atomic `recordDone()` and `setAuto()` writes. |
+| **R7** | **Low** | **Doc drift & regression coverage**: Cleaned `README.md` to strictly feature the 30-second ZIP setup, synced `STORE_LISTING.md` to `v2.3.0`, and added direct unit tests for `popup.js` and A/B matchers (27/27 passing). |
+
+---
+
+### Round 1 Audit Log (`v2.2.3`, Audited Baseline: `v2.2.2` / `a15c3d9`)
+
+A comprehensive code review evaluated the core logic, XSS/CSV sanitization, and execution orchestration layer:
+- **Strengths**: Core parsing, normalization, XSS escaping, CSV formula-injection defense, and report-wizard state machine logic are solid and well-tested.
+- **Risk Concentration**: Untested **execution orchestration**, **cross-tab storage synchronization**, and **CI artifact verification** exposed **3 High** and **6 Medium** issues.
+- **Resolution**: All 9 issues were fixed in commit `914e91d`, backed by new unit tests and CI sync verification, and released as **`v2.2.3`**.
+
+#### High Severity Fixes (3)
+
+| # | Issue | Previous Risk | Fix Applied |
+|---|---|---|---|
+| **H1** | **Retries re-submitted reports** | If reporting succeeded but block verification failed, the retry loop re-ran the report wizard from scratch (triggered under default `autoRetries=1`). | Track `alreadyReported` across retries in `run()` and pass `onReported` into `executeSingleAttempt()`. Once reporting succeeds, subsequent retries only re-run `doBlock()`. |
+| **H2** | **Multi-tab concurrent Auto Mode** | `auto` was shared across tabs via storage while `busy` was tab-local, allowing multiple tabs to act simultaneously or target the same handle. | Added a cross-tab mutex `autoLock` (`tryAcquireTabLock` / `isTabLockHeldByOther`, 90s TTL, 15s heartbeat, released in `finally`, `pagehide`, and `beforeunload`). Checked in both `run()` and the auto-polling loop. |
+| **H3** | **Failures skipped cooldown & hourly cap** | Auto-mode failures called `recordDone()` without updating cooldown or hourly timestamps, advancing after 1.5s and risking rapid-fire retries on Threads UI changes or unsupported locales. | Both auto-mode and manual failures now update `lastAction`, `nextCooldownMs`, and `actionTimestamps` (`{ updateCooldown: true, countAction: true }`). |
+
+#### Medium Severity Fixes (6)
+
+| # | Issue | Previous Risk | Fix Applied |
+|---|---|---|---|
+| **M1** | **Disable / `Esc` did not abort in-flight clicks** | Disabling or pressing `Esc` flipped flags without interrupting active `sleep`, `waitFor`, or `smartClick` steps. | Added `activeRunController`, `abortActiveRun()`, and `checkAborted()`; made `sleep()` abort-aware and guarded `smartClick()` and `waitFor()`. Disable, `Esc`, stopping Auto Mode, and SPA navigation now abort immediately. |
+| **M2** | **Single-key `r`/`b` triggered immediate report/block** | Accidental single keypresses on `r` or `b` immediately executed irreversible actions. | Added a **2.5-second double-press confirmation** guard for `r` and `b` (first press arms with a warning toast; `Esc` or route change disarms). |
+| **M3** | **Whitelist-only backup import wiped queue & records** | `parseBackupJson()` spread `migrateState(payload)` over current state, resetting omitted `queue` (e.g. `2 → 0`) and `done` to empty defaults. | Updated `parseBackupJson()` to overwrite only keys explicitly present in the backup payload while preserving existing `queue`, `done`, and omitted settings (and always resetting `auto: false, autoLock: null`). |
+| **M4** | **`onChanged` re-applied stale self-write echoes** | `chrome.storage.onChanged` checked `remote.auto === false` without tracking the writer tab, allowing stale asynchronous write echoes to overwrite newer local state. | Stamped every write with `lastWriterTabId` and strictly monotonic `updatedAt`; added `shouldApplyRemoteState()` to ignore self-echoes and accept only strictly newer remote timestamps. |
+| **M5** | **Silent storage write failures** | `chrome.storage.local.set` ignored `chrome.runtime.lastError` and `catch {}` swallowed exceptions silently. | Added `chrome.runtime.lastError` callback checking and exception handling across `GM_setValue`, `chrome.storage.local.set`, and `localStorage.setItem` via `onStorageWriteError()` (`console.warn` + throttled UI error toast). |
+| **M6** | **CI ran build first and missed out-of-sync artifacts** | Running `npm run check` (which runs `build:ext`) overwrote `extension/content.js` before linting/testing, hiding stale committed artifacts. | Added `--check` mode to `scripts/build-extension.js`, `npm run check:sync` in `package.json`, and a pre-build `npm run check:sync` step in `.github/workflows/test.yml`. |

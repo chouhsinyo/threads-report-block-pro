@@ -12,16 +12,16 @@
 npm run build:ext
 ```
 完成後會在 `dist/` 產出：
-- `dist/threads-report-block-pro-v2.2.2.zip`
+- `dist/threads-report-block-pro-v2.3.0.zip`
 - `dist/threads-report-block-pro-extension.zip`
 
 ## 二、Chrome Web Store 商店表單建議填寫內容
 
 - **名稱 / Name**：`Threads 檢舉＋封鎖小幫手 Pro`（英文：`Threads Report & Block Pro`）
 - **簡短說明（中文，132 字內）**：
-  > Threads 網頁版檢舉＋封鎖輔助工作台：Shadow DOM 隔離介面、狀態機高成功率流程、白名單與本人保護、風控熔斷、隨機冷卻、失敗重試與多語系支援。
+  > Threads 網頁版封鎖＋檢舉輔助工作台（預設只封鎖）：支援背景分頁持續執行、一鍵開關、Shadow DOM 隔離介面、白名單與本人保護、風控熔斷與多語系支援。
 - **Short Description (English, ≤132 chars)**：
-  > Personal moderation workbench for Threads web: state-machine report/block flow, whitelist & self protection, jitter cooldown, CSV export.
+  > Personal moderation workbench for Threads web (Block-Only default): background-tab execution, 1-click toggle, whitelist & CSV export.
 - **類別 / Category**：生產力工具（Productivity）
 - **隱私權政策網址 / Privacy Policy URL**：
   `https://github.com/chouhsinyo/threads-report-block-pro/blob/main/PRIVACY.md`
