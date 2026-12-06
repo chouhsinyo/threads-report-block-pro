@@ -8,8 +8,8 @@
     <a href="https://github.com/chouhsinyo/threads-report-block-pro/releases/latest/download/threads-report-block-pro-extension.zip">
       <img src="https://img.shields.io/badge/Chrome%20%2F%20Edge%20擴充功能-下載最新%20ZIP-e03131?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Download Chrome/Edge Extension ZIP" />
     </a>
-    <a href="https://github.com/chouhsinyo/threads-report-block-pro/raw/main/threads-report-block-pro.user.js">
-      <img src="https://img.shields.io/badge/Tampermonkey-一鍵安裝腳本-2b8a3e?style=for-the-badge&logo=tampermonkey&logoColor=white" alt="One-Click Install Tampermonkey Script" />
+    <a href="https://github.com/chouhsinyo/threads-report-block-pro/releases">
+      <img src="https://img.shields.io/github/v/release/chouhsinyo/threads-report-block-pro?style=for-the-badge&color=2b8a3e&label=Release" alt="Latest Release" />
     </a>
     <a href="https://github.com/chouhsinyo/threads-report-block-pro/actions/workflows/test.yml">
       <img src="https://img.shields.io/github/actions/workflow/status/chouhsinyo/threads-report-block-pro/test.yml?style=for-the-badge&label=CI%20Tests" alt="CI Status" />
@@ -22,41 +22,32 @@
 <a id="繁體中文"></a>
 ## 繁體中文
 
-全新設計的 Threads 網頁版檢舉與封鎖輔助工作台（`v2.2.0`），單一原始碼同時支援 **Chrome / Edge Manifest V3 瀏覽器擴充功能** 與 **Tampermonkey 使用者腳本**。
+全新設計的 Threads 網頁版檢舉與封鎖輔助瀏覽器擴充功能（`v2.2.0`，Manifest V3，適用 Chrome / Edge / Brave）。
 
 > 本專案基於 [davidberger1210/threads-report-block](https://github.com/davidberger1210/threads-report-block)（MIT License）全面重構並獨立維護。
 
-### 立即下載與安裝
-
-#### 方式 A：瀏覽器擴充功能（免裝 Tampermonkey，支援 Chrome / Edge / Brave）
+### 下載與安裝（下載 ZIP 後 30 秒載入）
 
 - **直接下載最新版擴充功能套件（ZIP）**：  
   👉 **[下載 threads-report-block-pro-extension.zip（最新版本）](https://github.com/chouhsinyo/threads-report-block-pro/releases/latest/download/threads-report-block-pro-extension.zip)**
 - **查看所有歷史版本**：  
   👉 **[GitHub Releases 發布頁面](https://github.com/chouhsinyo/threads-report-block-pro/releases)**
-- **商店上架版**：本套件已完整符合 Manifest V3 與 Chrome Web Store 審核規範（待上架後將在此補上商店「加到 Chrome」一鍵安裝連結；上架步驟詳見 [STORE_LISTING.md](./STORE_LISTING.md)）。
 
-**下載 ZIP 後 30 秒載入方式**：
+**載入步驟**：
 1. 點上方連結下載 `threads-report-block-pro-extension.zip` 並解壓縮成一個資料夾。
 2. 瀏覽器網址列輸入 `chrome://extensions`（Edge 請輸入 `edge://extensions`）。
 3. 打開右上角 **「開發人員模式」** → 點擊 **「載入未封裝項目」** → 選擇剛解壓縮的資料夾即完成安裝。
 4. 打開 <https://www.threads.com/>，右下角就會出現浮動工作台；點擊瀏覽器右上角擴充功能圖示可**隨時一鍵開關啟用／停用**（免重整頁面，圖示自動顯示 `OFF` / `AUTO` 徽章）。
 
-#### 方式 B：Tampermonkey 使用者腳本（點連結直接一鍵安裝與自動更新）
-
-1. 安裝瀏覽器外掛 [Tampermonkey](https://chromewebstore.google.com/detail/tampermonkey/dhdgffkkebhmkfjojejmpbldmpobfkfo)（Chrome 138+ 請先到 `chrome://extensions` 開啟「開發人員模式」）。
-2. 點擊下方連結，Tampermonkey 會自動彈出安裝視窗並啟用自動更新：  
-   👉 **[點此一鍵安裝 threads-report-block-pro.user.js](https://github.com/chouhsinyo/threads-report-block-pro/raw/main/threads-report-block-pro.user.js)**
-
-> 若你先前安裝過原版 `Threads 檢舉＋封鎖小幫手`，建議先停用或移除原版，以免畫面上同時出現兩個面板。
+> 本套件已完全符合 Chrome Web Store / Edge Add-ons 審核規範，上架參考文件見 [STORE_LISTING.md](./STORE_LISTING.md) 與 [PRIVACY.md](./PRIVACY.md)。
 
 ---
 
 ### 核心特色與高成功率設計（目標 90%+）
 
 1. **一鍵開關與零干擾模式**
-   - **主開關即時切換（跨分頁同步，免重新整理）**：點瀏覽器工具列圖示切換總開關，或點浮動面板右上角 `⏻` 按鈕（Tampermonkey 亦可從外掛選單「切換啟用／停用」操作）。
-   - **停用即完全隱身**：關閉後立即隱藏所有 Threads 分頁的浮動面板、停止自動模式、停用全域快捷鍵與背景偵測（零 CPU 佔用），工具列圖示會顯示灰色 `OFF` 徽章；重新開啟即刻恢復。
+   - **主開關即時切換（跨分頁同步，免重新整理）**：點瀏覽器工具列擴充功能圖示切換總開關，或點浮動面板右上角 `⏻` 按鈕即可停用。
+   - **停用即完全隱身**：關閉後立即隱藏所有 Threads 分頁的浮動面板、停止自動模式、停用全域快捷鍵與背景偵測（零 CPU 佔用），工具列圖示顯示灰色 `OFF` 徽章；重新開啟即刻恢復。
 
 2. **高成功率自動化引擎**
    - **信心分數 4 層選單定位**：綜合「粉絲同行最右側」、「`aria-label` 更多標籤」、「3 圓點 SVG 幾何特徵」評分定位 `⋯` 按鈕，並明確排除 IG 連結、通知鈴鐺與分享鈕，徹底防誤點。
@@ -92,38 +83,31 @@
 <a id="english"></a>
 ## English
 
-**Threads Report & Block Pro** (`v2.2.0`) is a redesigned, high-reliability moderation workbench for Threads web (`threads.com` / `threads.net`). A single codebase builds both a **Manifest V3 Chrome/Edge Extension** and a **Tampermonkey Userscript**.
+**Threads Report & Block Pro** (`v2.2.0`) is a redesigned, high-reliability Manifest V3 browser extension for Threads web (`threads.com` / `threads.net`), compatible with Chrome, Edge, and Brave.
 
 > Forked & independently rewritten from [davidberger1210/threads-report-block](https://github.com/davidberger1210/threads-report-block) under the MIT License.
 
-### Download & Installation
-
-#### Option A: Browser Extension (Chrome / Edge / Brave — No Tampermonkey Needed)
+### Download & Installation (30-Second Unpacked Setup)
 
 - **Direct Download Latest Extension ZIP**:  
   👉 **[Download threads-report-block-pro-extension.zip (Latest)](https://github.com/chouhsinyo/threads-report-block-pro/releases/latest/download/threads-report-block-pro-extension.zip)**
 - **All Releases**:  
   👉 **[GitHub Releases](https://github.com/chouhsinyo/threads-report-block-pro/releases)**
-- **Web Store Ready**: Built strictly for Manifest V3 (`storage` permission only, zero remote code, full [PRIVACY.md](./PRIVACY.md) and [STORE_LISTING.md](./STORE_LISTING.md) included). Once published on the Chrome Web Store / Edge Add-ons, the 1-click store link will be linked here.
 
-**Load in 30 seconds (Unpacked)**:
-1. Download and unzip `threads-report-block-pro-extension.zip`.
-2. Open `chrome://extensions` (or `edge://extensions`) and enable **Developer mode**.
+**Steps**:
+1. Download and unzip `threads-report-block-pro-extension.zip` into a folder.
+2. Open `chrome://extensions` (or `edge://extensions`) and enable **Developer mode** in the top-right corner.
 3. Click **Load unpacked** and select the extracted folder.
-4. Visit <https://www.threads.com/> — the floating workbench appears in the bottom-right corner; click the toolbar icon anytime to **toggle the extension ON/OFF instantly** (no page reload needed, with live `OFF` / `AUTO` toolbar badge).
+4. Visit <https://www.threads.com/> — the floating workbench appears in the bottom-right corner; click the toolbar icon anytime to **toggle the extension ON/OFF instantly** (no page reload required, with live `OFF` / `AUTO` toolbar badge).
 
-#### Option B: Tampermonkey Userscript (1-Click Install & Auto-Update)
-
-1. Install [Tampermonkey](https://chromewebstore.google.com/detail/tampermonkey/dhdgffkkebhmkfjojejmpbldmpobfkfo) (Chrome 138+ requires enabling Developer mode in `chrome://extensions`).
-2. Click the direct install link below:  
-   👉 **[1-Click Install threads-report-block-pro.user.js](https://github.com/chouhsinyo/threads-report-block-pro/raw/main/threads-report-block-pro.user.js)**
+> Built strictly for Manifest V3 (`storage` permission only, zero remote code). See [STORE_LISTING.md](./STORE_LISTING.md) and [PRIVACY.md](./PRIVACY.md) for Chrome Web Store / Edge Add-ons publishing details.
 
 ---
 
 ### Key Features
 
 1. **Instant Master ON/OFF Switch (Zero-Interference Mode)**
-   - **1-Click Global Toggle**: Flip the master switch in the Extension Toolbar Popup, click the `⏻` power button in the floating dock header, or use the Tampermonkey menu command — syncs across all open Threads tabs immediately with zero page reload.
+   - **1-Click Global Toggle**: Flip the master switch in the Extension Toolbar Popup or click the `⏻` power button in the floating dock header — syncs across all open Threads tabs immediately with zero page reload.
    - **Clean Standby**: When disabled, hides the floating workbench across all tabs, stops auto mode, disables global shortcuts and background polling (zero CPU usage), and shows a gray `OFF` badge on the toolbar icon.
 
 2. **90%+ Reliability Automation Engine**
@@ -163,7 +147,7 @@
 Zero external dependencies (Node.js `>= 18`; cross-platform packaging on Linux, macOS, and Windows PowerShell):
 
 ```bash
-# Sync single source of truth to extension/content.js & build dist/*.zip
+# Sync extension/content.js & package dist/*.zip
 npm run build:ext
 
 # Build + syntax lint + run full Node native unit test suite
