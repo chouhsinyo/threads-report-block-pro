@@ -559,3 +559,21 @@ test('popup writes are tagged as popup so tabs never treat them as their own ech
   assert.equal(sets.length, 2);
   for (const block of sets) assert.match(block, /writer: 'popup'/);
 });
+
+test('parseBackupJson only overrides fields present in the backup', () => {
+  const cur = core.migrateState({
+    queue: [{ handle: 'aaa' }, { handle: 'bbb' }],
+    done: { aaa: { status: 'done', text: '已封鎖', at: 1 } },
+    cooldownMinSec: 30,
+    cooldownMaxSec: 60,
+    whitelist: ['me'],
+  });
+  const r = core.parseBackupJson(JSON.stringify({ data: { whitelist: ['friend'] } }), cur);
+  assert.equal(r.queue.length, 2);
+  assert.equal(Object.keys(r.done).length, 1);
+  assert.equal(r.cooldownMinSec, 30);
+  assert.equal(r.cooldownMaxSec, 60);
+  assert.deepEqual(r.whitelist, ['friend']);
+  assert.equal(r.auto, false);
+  assert.equal(r.autoOwner, '');
+});

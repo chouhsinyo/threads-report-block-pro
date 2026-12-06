@@ -866,10 +866,16 @@
     }
     const base = migrateState(currentState);
     const incoming = migrateState(payload);
+    // 只覆寫備份檔中實際存在的欄位，避免部分備份（例如只有白名單）把佇列、紀錄與設定洗成預設值
+    const picked = {};
+    for (const key of Object.keys(payload)) {
+      if (Object.prototype.hasOwnProperty.call(incoming, key)) picked[key] = incoming[key];
+    }
     // 匯入備份一律關閉 auto，避免匯入後立刻開跑
     return {
       ...base,
-      ...incoming,
+      ...picked,
+      autoOwner: '',
       auto: false,
       updatedAt: Date.now(),
     };

@@ -16,6 +16,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+      - name: Verify tag matches userscript @version
+        run: |
+          v=$(sed -n 's#^// @version[[:space:]]*##p' threads-report-block-pro.user.js)
+          if [ -z "$v" ]; then echo "::error::@version not found in userscript"; exit 1; fi
+          if [ "v$v" != "$GITHUB_REF_NAME" ]; then echo "::error::tag $GITHUB_REF_NAME does not match @version $v"; exit 1; fi
       - name: Build, lint & test
         run: npm run check
       - name: Publish or update GitHub Release assets
