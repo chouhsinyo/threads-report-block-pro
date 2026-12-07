@@ -22,16 +22,16 @@
 <a id="繁體中文"></a>
 ## 繁體中文
 
-全新設計的 Threads 網頁版封鎖與檢舉輔助瀏覽器擴充功能（**最新版本：`v2.5.4`**，Manifest V3，適用 Chrome 111+ / Edge / Brave，**新安裝預設只封鎖**、**自動模式動作鎖定**、**萬筆佇列低記憶體分片儲存**，需要時亦可一鍵檢舉＋封鎖）。
+全新設計的 Threads 網頁版封鎖與檢舉輔助瀏覽器擴充功能（**最新版本：`v2.5.5`**，Manifest V3，適用 Chrome 111+ / Edge / Brave，**新安裝預設只封鎖**、**自動模式動作鎖定**、**萬筆佇列低記憶體分片儲存**，需要時亦可一鍵檢舉＋封鎖）。
 
 > 本專案基於 [davidberger1210/threads-report-block](https://github.com/davidberger1210/threads-report-block)（MIT License）全面重構並獨立維護。
 
-### 📦 最新版本下載（`v2.5.4` — 下載 ZIP 後 30 秒完成安裝）
+### 📦 最新版本下載（`v2.5.5` — 下載 ZIP 後 30 秒完成安裝）
 
 | 項目 | 下載連結 | 說明 |
 |---|---|---|
 | **Chrome / Edge / Brave 擴充功能（永遠最新）** | 👉 **[下載 threads-report-block-pro-extension.zip](https://github.com/chouhsinyo/threads-report-block-pro/releases/latest/download/threads-report-block-pro-extension.zip)** | 推薦：直接指向最新 Release ZIP |
-| **指定版本 `v2.5.4` 套件** | 👉 **[下載 threads-report-block-pro-v2.5.4.zip](https://github.com/chouhsinyo/threads-report-block-pro/releases/download/v2.5.4/threads-report-block-pro-v2.5.4.zip)** | 修復背景分頁 CPU 忙等、補齊 rIC 加速、升級 ⋯ 觸發鏈與防殘留檢舉視窗誤判 |
+| **指定版本 `v2.5.5` 套件** | 👉 **[下載 threads-report-block-pro-v2.5.5.zip](https://github.com/chouhsinyo/threads-report-block-pro/releases/download/v2.5.5/threads-report-block-pro-v2.5.5.zip)** | 背景自動期間 MAIN world 前景可見代理、IntersectionObserver 首次交集補觸發與防重複 toggle 關選單 |
 | **所有歷史版本 & 審查報告** | 👉 **[GitHub Releases 發布頁面](https://github.com/chouhsinyo/threads-report-block-pro/releases)** ｜ **[審查報告與修正紀錄](./docs/CODE_REVIEW_AND_FIXES.md)** | 含完整中英文審查報告與驗證過程 |
 
 **30 秒載入步驟**：
@@ -44,10 +44,11 @@
 
 ---
 
-### 🚀 `v2.5.4` 最新更新摘要
+### 🚀 `v2.5.5` 最新更新摘要
 
 完整中英文審查報告與歷史修正請見 👉 **[docs/CODE_REVIEW_AND_FIXES.md](./docs/CODE_REVIEW_AND_FIXES.md)**：
 
+- **背景分頁 `aria-expanded=true` 但無浮層根因修復（`v2.5.5`）**：針對實測確認「點擊 ⋯ 已切換 `aria-expanded: false→true` 卻無浮層掛載」的現象，於自動模式背景 boost 期間在 MAIN world 回報可見狀態（`hidden=false`、`visibilityState='visible'`、`hasFocus=true`）並派發一次 `visibilitychange` 喚醒被隱藏暫停的 Comet 元件，同時包裝 `IntersectionObserver.observe()` 補發首次交集回報（記錄於 `hiddenBoost.ioCallbacks`）；`openProfileMenu` 補上 `aria-expanded="true"` 防重複點擊誤關保護與 `aria-controls`/`aria-owns` 直查。
 - **背景分頁選單開啟根因修復（`v2.5.4`）**：移除 `page-shim.js` 中會耗盡 Chrome 背景 CPU 配額的 `MessageChannel` 16ms 忙等死迴圈，改由 MV3 Service Worker `TRB_TICK` 心跳跨世界喚醒並一併加速 `requestIdleCallback`；`waitForDomQuiet` 接入心跳計時器不再被節流；`openProfileMenu` 對表頭 ⋯ 按鈕支援 `click → hover 預熱＋合成指標事件 → 鍵盤 Enter` 漸進升級並記錄 `aria-expanded` 變化；`doBlock` 嚴格要求封鎖選單項並等待前一個檢舉視窗完全卸載，根除「找不到封鎖（選單）」誤判。
 - **完整跨分頁去識別化除錯報告（`v2.5.3`）**：失敗快照改存跨分頁共享儲存（最多保留最新 10 筆，含重試中途失敗、最終失敗、限流熔斷與抓粉絲失敗），即使在前景首頁或其他分頁複製報告也能拿到背景分頁的 `lastFailure` 與 `recentFailures`；報告升級為 Schema v2，補齊分頁歸屬（`isAutoOwnerTab`）、MV3 背景保活心跳（`bgKeepAlive`）、DOM 快照、風控冷卻與鎖狀態、完整失敗階段／耗時／模式明細，以及最近 25 筆嚴格去識別化日誌（並修正子路徑 `/@<handle>/replies` 遮蔽，零個資外洩）。
 - **背景分頁選單診斷與穩定性（`v2.5.2`）**：點 ⋯ 後把 `<main>` 外的浮層選單和貼文串延遲載入的貼文分開比對（失敗訊息不再把貼文誤列成「最後看到」）；候選按鈕被重新渲染時會重抓，並先等主頁 DOM 穩定；失敗訊息列出每次嘗試是前景或背景、shim 是否安裝與加速影格數；除錯報告新增跨跳頁保留的去識別化 `lastFailure` 快照。
@@ -99,16 +100,16 @@
 <a id="english"></a>
 ## English
 
-**Threads Report & Block Pro** (**Latest: `v2.5.4`**) is a redesigned, high-reliability Manifest V3 browser extension for Threads web (`threads.com` / `threads.net`), compatible with Chrome 111+, Edge, and Brave. **Defaults safely to Block-Only mode** (step confirmation OFF by default), **locks your chosen action during auto runs**, and uses **v3 sharded low-memory storage** for 10,000+ account queues.
+**Threads Report & Block Pro** (**Latest: `v2.5.5`**) is a redesigned, high-reliability Manifest V3 browser extension for Threads web (`threads.com` / `threads.net`), compatible with Chrome 111+, Edge, and Brave. **Defaults safely to Block-Only mode** (step confirmation OFF by default), **locks your chosen action during auto runs**, and uses **v3 sharded low-memory storage** for 10,000+ account queues.
 
 > Forked & independently rewritten from [davidberger1210/threads-report-block](https://github.com/davidberger1210/threads-report-block) under the MIT License.
 
-### 📦 Latest Download (`v2.5.4` — 30-Second Unpacked ZIP Setup)
+### 📦 Latest Download (`v2.5.5` — 30-Second Unpacked ZIP Setup)
 
 | Package | Direct Download | Notes |
 |---|---|---|
 | **Chrome / Edge / Brave Extension (Always Latest)** | 👉 **[Download threads-report-block-pro-extension.zip](https://github.com/chouhsinyo/threads-report-block-pro/releases/latest/download/threads-report-block-pro-extension.zip)** | Recommended: always points to the latest release ZIP |
-| **Pinned `v2.5.4` Extension ZIP** | 👉 **[Download threads-report-block-pro-v2.5.4.zip](https://github.com/chouhsinyo/threads-report-block-pro/releases/download/v2.5.4/threads-report-block-pro-v2.5.4.zip)** | Eliminates background-tab CPU spin-loop, adds rIC boost & TRB_TICK wakeup, escalates ⋯ triggers, and fixes block-menu false positive |
+| **Pinned `v2.5.5` Extension ZIP** | 👉 **[Download threads-report-block-pro-v2.5.5.zip](https://github.com/chouhsinyo/threads-report-block-pro/releases/download/v2.5.5/threads-report-block-pro-v2.5.5.zip)** | MAIN-world visibility & IntersectionObserver boost during background auto runs, plus expanded-button anti-toggle guard |
 | **All Releases & Audit Report** | 👉 **[GitHub Releases](https://github.com/chouhsinyo/threads-report-block-pro/releases)** · **[Code Review & Fix Log](./docs/CODE_REVIEW_AND_FIXES.md)** | Full bilingual review report & verification details |
 
 **30-Second Steps**:
@@ -121,10 +122,11 @@
 
 ---
 
-### 🚀 `v2.5.4` Release Highlights
+### 🚀 `v2.5.5` Release Highlights
 
 See the full bilingual technical write-up and historical audit log in 👉 **[docs/CODE_REVIEW_AND_FIXES.md](./docs/CODE_REVIEW_AND_FIXES.md)**:
 
+- **Background-Tab `aria-expanded=true` With No Portal Fix (`v2.5.5`)**: Diagnostics confirmed clicks were flipping `aria-expanded: false→true` while Comet still withheld the menu portal in hidden tabs. While hidden-tab boost is active, MAIN-world `page-shim.js` now reports a visible/focused document (`hidden=false`, `visibilityState='visible'`, `hasFocus()=true`), dispatches one `visibilitychange` wakeup, and delivers an initial `IntersectionObserver` entry on `observe()` (tracked in `hiddenBoost.ioCallbacks`). `openProfileMenu` also stops re-clicking buttons that already toggled to `aria-expanded="true"` and checks `aria-controls`/`aria-owns` directly.
 - **Background-Tab Menu Reliability Root-Cause Fixes (`v2.5.4`)**: Removed the 16ms `MessageChannel` busy-wait spin-loop in `page-shim.js` that exhausted Chrome's background-tab CPU budget, replaced it with burst-capped flushing plus MV3 `TRB_TICK` cross-world wakeup (`trb-boost-tick`) and `requestIdleCallback` acceleration; wired `waitForDomQuiet` into the heartbeat timer pump; upgraded `openProfileMenu` to escalate `click → hover-prewarmed synthetic pointer/mouse → keyboard Enter` on the primary header `⋯` button while logging `aria-expanded` transitions; required the actual block action in `doBlock` after waiting for any lingering report dialog to unmount.
 - **Comprehensive Cross-Tab De-Identified Debug Report (`v2.5.3`)**: Failure snapshots are now persisted in shared cross-tab storage (up to 10 recent entries covering retry attempts, final failures, rate-limit trips, and follower-grab errors), so copying the report from any foreground Threads tab still includes the background tab's `lastFailure` and `recentFailures`. Report schema v2 also adds tab ownership (`isAutoOwnerTab`), MV3 keep-alive tick metrics (`bgKeepAlive`), DOM counts, risk/cooldown/lock summaries, per-failure stage/mode/duration details, and the last 25 strictly sanitized logs (including subpath `/@<handle>/replies` redaction with zero PII).
 - **Background-Tab Menu Diagnostics & Robustness (`v2.5.2`)**: After clicking ⋯, portal menus outside `<main>` are matched separately from lazily loaded feed posts (no more post rows shown as "last seen"); stale candidates are re-resolved and the profile DOM is allowed to settle first; failures now list each attempt (foreground/background), shim status and boosted frame count; the debug report adds a de-identified `lastFailure` snapshot that survives profile navigation.

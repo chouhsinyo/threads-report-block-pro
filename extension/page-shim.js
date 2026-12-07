@@ -11,6 +11,8 @@
     const nativeCaf = typeof win.cancelAnimationFrame === 'function' ? win.cancelAnimationFrame.bind(win) : null;
     const nativeRic = typeof win.requestIdleCallback === 'function' ? win.requestIdleCallback.bind(win) : null;
     const nativeCic = typeof win.cancelIdleCallback === 'function' ? win.cancelIdleCallback.bind(win) : null;
+    const nativeHasFocus = typeof doc.hasFocus === 'function' ? doc.hasFocus.bind(doc) : null;
+    const NativeIO = typeof win.IntersectionObserver === 'function' ? win.IntersectionObserver : null;
     const perf = win.performance && typeof win.performance.now === 'function' ? win.performance : Date;
     const nowMs = () => (perf === Date ? Date.now() : perf.now());
     const ID_BASE = 0x40000000;
@@ -24,13 +26,93 @@
     let windowStartAt = 0;
     let windowBursts = 0;
     let channel = null;
-    const stats = { boostedFrames: 0, boostedCallbacks: 0, boostedIdleCallbacks: 0 };
+    let spoofedVisibleNotified = false;
+    const stats = { boostedFrames: 0, boostedCallbacks: 0, boostedIdleCallbacks: 0, boostedIntersections: 0 };
+
+    // 保留真實 document.hidden / visibilityState 存取方式（相容真實 DOM 原型鏈與單元測試 plain object）
+    const findDescriptor = (obj, prop) => {
+      let cur = obj;
+      while (cur) {
+        const desc = Object.getOwnPropertyDescriptor(cur, prop);
+        if (desc) return { desc, isOwn: cur === obj };
+        cur = Object.getPrototypeOf(cur);
+      }
+      return null;
+    };
+    const hiddenInfo = findDescriptor(doc, 'hidden');
+    const visInfo = findDescriptor(doc, 'visibilityState');
+    let fallbackHidden = Boolean(doc.hidden);
+    let fallbackVis = typeof doc.visibilityState === 'string' ? doc.visibilityState : fallbackHidden ? 'hidden' : 'visible';
+
+    const isNativeHidden = () => {
+      if (hiddenInfo && typeof hiddenInfo.desc.get === 'function') {
+        return Boolean(hiddenInfo.desc.get.call(doc));
+      }
+      return fallbackHidden;
+    };
+    const getNativeVisibilityState = () => {
+      if (visInfo && typeof visInfo.desc.get === 'function') {
+        return visInfo.desc.get.call(doc);
+      }
+      return isNativeHidden() ? 'hidden' : fallbackVis || 'visible';
+    };
 
     const isBoostOn = () => {
-      if (!doc.hidden) return false;
+      if (!isNativeHidden()) return false;
       const raw = doc.documentElement ? doc.documentElement.getAttribute(BOOST_ATTR) : null;
       const until = Number(raw);
       return Number.isFinite(until) && until > Date.now();
+    };
+
+    // 僅在 boost 啟動且分頁真實隱藏時對 MAIN world 呈現可見狀態；一旦停止或切回前景立即還原原生值
+    try {
+      const hiddenDef = {
+        configurable: true,
+        get() {
+          return isBoostOn() ? false : isNativeHidden();
+        },
+      };
+      if (hiddenInfo && hiddenInfo.isOwn && !hiddenInfo.desc.get) {
+        hiddenDef.set = (v) => {
+          fallbackHidden = Boolean(v);
+        };
+      }
+      Object.defineProperty(doc, 'hidden', hiddenDef);
+    } catch {}
+    try {
+      const visDef = {
+        configurable: true,
+        get() {
+          return isBoostOn() ? 'visible' : getNativeVisibilityState();
+        },
+      };
+      if (visInfo && visInfo.isOwn && !visInfo.desc.get) {
+        visDef.set = (v) => {
+          fallbackVis = String(v);
+        };
+      }
+      Object.defineProperty(doc, 'visibilityState', visDef);
+    } catch {}
+    if (nativeHasFocus) {
+      try {
+        doc.hasFocus = function hasFocus() {
+          return isBoostOn() ? true : nativeHasFocus();
+        };
+      } catch {}
+    }
+
+    const notifyVisibleIfNeeded = () => {
+      if (!isBoostOn()) {
+        spoofedVisibleNotified = false;
+        return;
+      }
+      if (spoofedVisibleNotified) return;
+      spoofedVisibleNotified = true;
+      try {
+        if (typeof doc.dispatchEvent === 'function' && typeof win.Event === 'function') {
+          doc.dispatchEvent(new win.Event('visibilitychange'));
+        }
+      } catch {}
     };
 
     const clearDelayTimer = () => {
@@ -43,6 +125,7 @@
     const handOffToNative = () => {
       clearDelayTimer();
       flushScheduled = false;
+      spoofedVisibleNotified = false;
       if (queue.size) {
         const pending = queue;
         queue = new Map();
@@ -182,13 +265,98 @@
       if (nativeCic) nativeCic(id);
     };
 
+    if (NativeIO) {
+      const makeRect = (r) => ({
+        top: Number(r && r.top) || 0,
+        left: Number(r && r.left) || 0,
+        bottom: Number(r && r.bottom) || 0,
+        right: Number(r && r.right) || 0,
+        width: Number(r && r.width) || 0,
+        height: Number(r && r.height) || 0,
+        x: Number(r && (r.x ?? r.left)) || 0,
+        y: Number(r && (r.y ?? r.top)) || 0,
+      });
+      class BoostedIntersectionObserver {
+        constructor(cb, options) {
+          this._cb = typeof cb === 'function' ? cb : null;
+          this._targets = new Set();
+          this._native = new NativeIO((entries) => {
+            if (this._cb) this._cb(entries, this);
+          }, options);
+        }
+        get root() {
+          return this._native.root;
+        }
+        get rootMargin() {
+          return this._native.rootMargin;
+        }
+        get thresholds() {
+          return this._native.thresholds;
+        }
+        observe(target) {
+          this._native.observe(target);
+          if (!target || !this._cb) return;
+          this._targets.add(target);
+          if (!isBoostOn()) return;
+          Promise.resolve().then(() => {
+            if (!isBoostOn() || !this._targets.has(target) || target.isConnected === false) return;
+            const rawRect =
+              typeof target.getBoundingClientRect === 'function'
+                ? target.getBoundingClientRect()
+                : { top: 0, left: 0, bottom: 1, right: 1, width: 1, height: 1, x: 0, y: 0 };
+            const rect = makeRect(rawRect);
+            const vw = Number(win.innerWidth) || 1280;
+            const vh = Number(win.innerHeight) || 800;
+            const isIntersecting =
+              rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.right > 0 && rect.top < vh && rect.left < vw;
+            const zeroRect = { top: 0, left: 0, bottom: 0, right: 0, width: 0, height: 0, x: 0, y: 0 };
+            const entry = {
+              time: nowMs(),
+              target,
+              boundingClientRect: rect,
+              intersectionRect: isIntersecting ? rect : zeroRect,
+              rootBounds: { top: 0, left: 0, bottom: vh, right: vw, width: vw, height: vh, x: 0, y: 0 },
+              intersectionRatio: isIntersecting ? 1 : 0,
+              isIntersecting,
+              isVisible: isIntersecting,
+            };
+            stats.boostedIntersections += 1;
+            if (doc.documentElement) {
+              doc.documentElement.setAttribute('data-trb-boost-io', String(stats.boostedIntersections));
+            }
+            try {
+              this._cb([entry], this);
+            } catch (err) {
+              setTimeout(() => {
+                throw err;
+              }, 0);
+            }
+          });
+        }
+        unobserve(target) {
+          this._targets.delete(target);
+          this._native.unobserve(target);
+        }
+        disconnect() {
+          this._targets.clear();
+          this._native.disconnect();
+        }
+        takeRecords() {
+          return this._native.takeRecords();
+        }
+      }
+      try {
+        win.IntersectionObserver = BoostedIntersectionObserver;
+      } catch {}
+    }
+
     win.requestAnimationFrame = raf;
     win.cancelAnimationFrame = caf;
     if (nativeRic) {
       win.requestIdleCallback = ric;
       win.cancelIdleCallback = cic;
     }
-    const api = { isBoostOn, stats, flush: () => runBatch(true), BOOST_ATTR, TICK_EVENT };
+    const api = { isBoostOn, isNativeHidden, stats, flush: () => runBatch(true), BOOST_ATTR, TICK_EVENT };
     // Install marker readable from the isolated content-script world (proves the MAIN-world shim is live)
     try {
       if (doc.documentElement) doc.documentElement.setAttribute('data-trb-shim', '1');
@@ -198,12 +366,13 @@
     } catch {
       win.__trbHiddenTabBoost = api;
     }
-    // Return to native rAF/rIC as soon as the tab is visible again; wake pending queue on TRB_TICK
+    // Return to native rAF/rIC as soon as the tab is truly visible again; wake pending queue on TRB_TICK
     if (typeof doc.addEventListener === 'function') {
       doc.addEventListener('visibilitychange', () => {
-        if (!doc.hidden) handOffToNative();
+        if (!isNativeHidden()) handOffToNative();
       });
       doc.addEventListener(TICK_EVENT, () => {
+        notifyVisibleIfNeeded();
         if (queue.size || idleQueue.size) runBatch(true);
       });
     }

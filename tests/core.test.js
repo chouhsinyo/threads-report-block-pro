@@ -1443,4 +1443,104 @@ test('v2.5.4: buildMenuTriggerPlan escalates click -> synthetic -> keyboard on p
   assert.deepEqual(core.buildMenuTriggerPlan([]), []);
 });
 
+// ---------------------------------------------------------------------------
+// v2.5.5: visibility spoofing, IntersectionObserver wakeup, and expanded guard
+// ---------------------------------------------------------------------------
+test('v2.5.5: installHiddenTabBoost spoofs visible state & delivers IntersectionObserver entry only while hidden+boosted', async () => {
+  const { win, doc, attrs, cleanup } = makeFakePage({ hidden: true });
+  doc.visibilityState = 'hidden';
+  doc.hasFocus = () => false;
+  const dispatched = [];
+  doc.dispatchEvent = (ev) => {
+    dispatched.push(ev.type);
+    if (typeof doc.listeners[ev.type] === 'function') doc.listeners[ev.type](ev);
+    return true;
+  };
+  win.Event = class FakeEvent {
+    constructor(type) {
+      this.type = type;
+    }
+  };
+  win.innerWidth = 1280;
+  win.innerHeight = 800;
+
+  const nativeObserved = [];
+  win.IntersectionObserver = class FakeNativeIO {
+    constructor(cb, opts) {
+      this.cb = cb;
+      this.root = opts?.root || null;
+      this.rootMargin = opts?.rootMargin || '0px';
+      this.thresholds = [0];
+    }
+    observe(target) {
+      nativeObserved.push(target);
+    }
+    unobserve() {}
+    disconnect() {}
+    takeRecords() {
+      return [];
+    }
+  };
+
+  try {
+    const api = core.installHiddenTabBoost(win, doc);
+    // Boost OFF: native hidden values pass through untouched
+    assert.equal(doc.hidden, true);
+    assert.equal(doc.visibilityState, 'hidden');
+    assert.equal(doc.hasFocus(), false);
+    assert.equal(api.isNativeHidden(), true);
+
+    // Boost ON: MAIN world sees visible + focused while native hidden remains true
+    attrs.set('data-trb-boost', String(Date.now() + 5000));
+    assert.equal(doc.hidden, false);
+    assert.equal(doc.visibilityState, 'visible');
+    assert.equal(doc.hasFocus(), true);
+    assert.equal(api.isNativeHidden(), true);
+
+    // First trb-boost-tick notifies visibilitychange once to wake paused Comet listeners
+    doc.listeners['trb-boost-tick']();
+    doc.listeners['trb-boost-tick']();
+    assert.deepEqual(dispatched, ['visibilitychange']);
+
+    // IntersectionObserver.observe delivers a synthetic intersecting entry while boosted
+    const ioEntries = [];
+    const io = new win.IntersectionObserver((entries) => {
+      ioEntries.push(...entries);
+    });
+    const fakeEl = {
+      isConnected: true,
+      getBoundingClientRect: () => ({ top: 100, left: 200, bottom: 140, right: 240, width: 40, height: 40 }),
+    };
+    io.observe(fakeEl);
+    await waitUntil(() => ioEntries.length === 1, 500);
+    assert.equal(ioEntries.length, 1);
+    assert.equal(ioEntries[0].isIntersecting, true);
+    assert.equal(ioEntries[0].intersectionRatio, 1);
+    assert.equal(attrs.get('data-trb-boost-io'), '1');
+
+    // Boost expired: immediately restores native hidden values and stops synthetic IO callbacks
+    attrs.set('data-trb-boost', String(Date.now() - 10));
+    assert.equal(doc.hidden, true);
+    assert.equal(doc.visibilityState, 'hidden');
+    assert.equal(doc.hasFocus(), false);
+    io.observe(fakeEl);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(ioEntries.length, 1);
+
+    // Real foreground transition updates native state cleanly
+    doc.hidden = false;
+    assert.equal(api.isNativeHidden(), false);
+  } finally {
+    cleanup();
+  }
+});
+
+test('v2.5.5: shouldSkipSameCandidateRetry prevents re-toggling buttons that already switched to aria-expanded="true"', () => {
+  assert.equal(core.shouldSkipSameCandidateRetry({ hadPortal: false, expAfter: 'true' }), true);
+  assert.equal(core.shouldSkipSameCandidateRetry({ hadPortal: true, expAfter: 'false' }), true);
+  assert.equal(core.shouldSkipSameCandidateRetry({ hadPortal: false, expAfter: 'false' }), false);
+  assert.equal(core.shouldSkipSameCandidateRetry({ hadPortal: false, expAfter: null }), false);
+});
+
+
 

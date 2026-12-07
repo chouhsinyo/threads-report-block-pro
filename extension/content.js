@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Threads 檢舉＋封鎖小幫手 Pro
 // @namespace    chouhsinyo/threads-report-block-pro
-// @version      2.5.4
+// @version      2.5.5
 // @description  全新設計的 Threads 網頁版封鎖＋檢舉工作台（預設為只封鎖模式，支援背景分頁持續執行）：一鍵開關啟用/停用、Shadow DOM 隔離介面、信心分數選單定位、狀態機檢舉引擎、MutationObserver 即時偵測與分片低記憶體儲存、自動重試與封鎖驗證、白名單與本人帳號保護、風控熔斷與多語系支援。
 // @icon         data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0Ij48ZGVmcz48bGluZWFyR3JhZGllbnQgaWQ9ImJnIiB4MT0iMCIgeTE9IjAiIHgyPSIxIiB5Mj0iMSI+PHN0b3Agb2Zmc2V0PSIwJSIgc3RvcC1jb2xvcj0iIzFmMjIyOCIvPjxzdG9wIG9mZnNldD0iMTAwJSIgc3RvcC1jb2xvcj0iIzExMTIxNiIvPjwvbGluZWFyR3JhZGllbnQ+PGxpbmVhckdyYWRpZW50IGlkPSJzaGllbGQiIHgxPSIwIiB5MT0iMCIgeDI9IjEiIHkyPSIxIj48c3RvcCBvZmZzZXQ9IjAlIiBzdG9wLWNvbG9yPSIjZmY2YjZiIi8+PHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjYzkyYTJhIi8+PC9saW5lYXJHcmFkaWVudD48L2RlZnM+PHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTQiIGZpbGw9InVybCgjYmcpIi8+PHBhdGggZD0iTTMyIDhMNTIgMTZWMzFDNTIgNDQuMiA0My40IDUzLjYgMzIgNTdDMjAuNiA1My42IDEyIDQ0LjIgMTIgMzFWMTZMMzIgOFoiIGZpbGw9InVybCgjc2hpZWxkKSIvPjxjaXJjbGUgY3g9IjMyIiBjeT0iMzEiIHI9IjExIiBmaWxsPSJub25lIiBzdHJva2U9IiNmZmZmZmYiIHN0cm9rZS13aWR0aD0iNC4yIi8+PGxpbmUgeDE9IjI0LjUiIHkxPSIzOC41IiB4Mj0iMzkuNSIgeTI9IjIzLjUiIHN0cm9rZT0iI2ZmZmZmZiIgc3Ryb2tlLXdpZHRoPSI0LjIiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPjwvc3ZnPg==
 // @downloadURL  https://github.com/chouhsinyo/threads-report-block-pro/raw/main/threads-report-block-pro.user.js
@@ -22,7 +22,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '2.5.4';
+  const VERSION = '2.5.5';
   const META_STORAGE_KEY = 'trb_pro_meta_v3';
   const QUEUE_STORAGE_KEY = 'trb_pro_queue_v3';
   const DONE_BUCKET_PREFIX = 'trb_pro_done_b';
@@ -377,11 +377,13 @@
 
   // =========================================================================
   // 背景分頁加速器（在「頁面主世界」執行）：Chrome 對隱藏分頁停止 requestAnimationFrame，
-  // Threads 的 ⋯ 浮層選單與延遲元件依賴 rAF / requestIdleCallback 掛載與定位，背景分頁容易卡住。
-  // 僅在內容腳本設定 data-trb-boost（到期時間戳）且分頁隱藏時啟用：
-  // 1. 每個 16ms 視窗最多以 MessageChannel 跑 3 個快速波次，超過改用 setTimeout 讓出 CPU（杜絕 100% CPU 忙等耗盡背景配額）；
+  // Threads 的 ⋯ 浮層選單與延遲元件依賴 rAF / requestIdleCallback / IntersectionObserver / document.visibilityState，
+  // 背景分頁中按鈕 aria-expanded 會變 true，但浮層常因分頁隱藏而被延遲或阻擋掛載。
+  // 僅在內容腳本設定 data-trb-boost（到期時間戳）且分頁真實隱藏時於 MAIN world 啟用：
+  // 1. 每個 16ms 視窗最多以 MessageChannel 跑 3 個快速波次，超過改用 setTimeout 讓出 CPU（杜絕 100% CPU 忙等）；
   // 2. 監聽內容腳本轉發自 MV3 Service Worker 的 trb-boost-tick 事件，即使 setTimeout 被節流至 60 秒，最慢 400ms 仍必喚醒；
-  // 3. 同步加速 requestIdleCallback，避免 Meta Comet 懶載入選單模組在背景卡死。
+  // 3. 同步加速 requestIdleCallback，並於 boost 期間回報前景可見狀態（hidden=false, visibilityState='visible', hasFocus=true）；
+  // 4. 包裝 IntersectionObserver.observe()，於 boost 期間非同步補發一次初始可見回報，避免 BaseContextualLayer 浮層永遠等待首次交集。
   // 此函式需以 toString() 注入主世界，不可引用外部變數。
   // =========================================================================
   function installHiddenTabBoost(win, doc) {
@@ -394,6 +396,8 @@
     const nativeCaf = typeof win.cancelAnimationFrame === 'function' ? win.cancelAnimationFrame.bind(win) : null;
     const nativeRic = typeof win.requestIdleCallback === 'function' ? win.requestIdleCallback.bind(win) : null;
     const nativeCic = typeof win.cancelIdleCallback === 'function' ? win.cancelIdleCallback.bind(win) : null;
+    const nativeHasFocus = typeof doc.hasFocus === 'function' ? doc.hasFocus.bind(doc) : null;
+    const NativeIO = typeof win.IntersectionObserver === 'function' ? win.IntersectionObserver : null;
     const perf = win.performance && typeof win.performance.now === 'function' ? win.performance : Date;
     const nowMs = () => (perf === Date ? Date.now() : perf.now());
     const ID_BASE = 0x40000000;
@@ -407,13 +411,93 @@
     let windowStartAt = 0;
     let windowBursts = 0;
     let channel = null;
-    const stats = { boostedFrames: 0, boostedCallbacks: 0, boostedIdleCallbacks: 0 };
+    let spoofedVisibleNotified = false;
+    const stats = { boostedFrames: 0, boostedCallbacks: 0, boostedIdleCallbacks: 0, boostedIntersections: 0 };
+
+    // 保留真實 document.hidden / visibilityState 存取方式（相容真實 DOM 原型鏈與單元測試 plain object）
+    const findDescriptor = (obj, prop) => {
+      let cur = obj;
+      while (cur) {
+        const desc = Object.getOwnPropertyDescriptor(cur, prop);
+        if (desc) return { desc, isOwn: cur === obj };
+        cur = Object.getPrototypeOf(cur);
+      }
+      return null;
+    };
+    const hiddenInfo = findDescriptor(doc, 'hidden');
+    const visInfo = findDescriptor(doc, 'visibilityState');
+    let fallbackHidden = Boolean(doc.hidden);
+    let fallbackVis = typeof doc.visibilityState === 'string' ? doc.visibilityState : fallbackHidden ? 'hidden' : 'visible';
+
+    const isNativeHidden = () => {
+      if (hiddenInfo && typeof hiddenInfo.desc.get === 'function') {
+        return Boolean(hiddenInfo.desc.get.call(doc));
+      }
+      return fallbackHidden;
+    };
+    const getNativeVisibilityState = () => {
+      if (visInfo && typeof visInfo.desc.get === 'function') {
+        return visInfo.desc.get.call(doc);
+      }
+      return isNativeHidden() ? 'hidden' : fallbackVis || 'visible';
+    };
 
     const isBoostOn = () => {
-      if (!doc.hidden) return false;
+      if (!isNativeHidden()) return false;
       const raw = doc.documentElement ? doc.documentElement.getAttribute(BOOST_ATTR) : null;
       const until = Number(raw);
       return Number.isFinite(until) && until > Date.now();
+    };
+
+    // 僅在 boost 啟動且分頁真實隱藏時對 MAIN world 呈現可見狀態；一旦停止或切回前景立即還原原生值
+    try {
+      const hiddenDef = {
+        configurable: true,
+        get() {
+          return isBoostOn() ? false : isNativeHidden();
+        },
+      };
+      if (hiddenInfo && hiddenInfo.isOwn && !hiddenInfo.desc.get) {
+        hiddenDef.set = (v) => {
+          fallbackHidden = Boolean(v);
+        };
+      }
+      Object.defineProperty(doc, 'hidden', hiddenDef);
+    } catch {}
+    try {
+      const visDef = {
+        configurable: true,
+        get() {
+          return isBoostOn() ? 'visible' : getNativeVisibilityState();
+        },
+      };
+      if (visInfo && visInfo.isOwn && !visInfo.desc.get) {
+        visDef.set = (v) => {
+          fallbackVis = String(v);
+        };
+      }
+      Object.defineProperty(doc, 'visibilityState', visDef);
+    } catch {}
+    if (nativeHasFocus) {
+      try {
+        doc.hasFocus = function hasFocus() {
+          return isBoostOn() ? true : nativeHasFocus();
+        };
+      } catch {}
+    }
+
+    const notifyVisibleIfNeeded = () => {
+      if (!isBoostOn()) {
+        spoofedVisibleNotified = false;
+        return;
+      }
+      if (spoofedVisibleNotified) return;
+      spoofedVisibleNotified = true;
+      try {
+        if (typeof doc.dispatchEvent === 'function' && typeof win.Event === 'function') {
+          doc.dispatchEvent(new win.Event('visibilitychange'));
+        }
+      } catch {}
     };
 
     const clearDelayTimer = () => {
@@ -426,6 +510,7 @@
     const handOffToNative = () => {
       clearDelayTimer();
       flushScheduled = false;
+      spoofedVisibleNotified = false;
       if (queue.size) {
         const pending = queue;
         queue = new Map();
@@ -565,13 +650,98 @@
       if (nativeCic) nativeCic(id);
     };
 
+    if (NativeIO) {
+      const makeRect = (r) => ({
+        top: Number(r && r.top) || 0,
+        left: Number(r && r.left) || 0,
+        bottom: Number(r && r.bottom) || 0,
+        right: Number(r && r.right) || 0,
+        width: Number(r && r.width) || 0,
+        height: Number(r && r.height) || 0,
+        x: Number(r && (r.x ?? r.left)) || 0,
+        y: Number(r && (r.y ?? r.top)) || 0,
+      });
+      class BoostedIntersectionObserver {
+        constructor(cb, options) {
+          this._cb = typeof cb === 'function' ? cb : null;
+          this._targets = new Set();
+          this._native = new NativeIO((entries) => {
+            if (this._cb) this._cb(entries, this);
+          }, options);
+        }
+        get root() {
+          return this._native.root;
+        }
+        get rootMargin() {
+          return this._native.rootMargin;
+        }
+        get thresholds() {
+          return this._native.thresholds;
+        }
+        observe(target) {
+          this._native.observe(target);
+          if (!target || !this._cb) return;
+          this._targets.add(target);
+          if (!isBoostOn()) return;
+          Promise.resolve().then(() => {
+            if (!isBoostOn() || !this._targets.has(target) || target.isConnected === false) return;
+            const rawRect =
+              typeof target.getBoundingClientRect === 'function'
+                ? target.getBoundingClientRect()
+                : { top: 0, left: 0, bottom: 1, right: 1, width: 1, height: 1, x: 0, y: 0 };
+            const rect = makeRect(rawRect);
+            const vw = Number(win.innerWidth) || 1280;
+            const vh = Number(win.innerHeight) || 800;
+            const isIntersecting =
+              rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.right > 0 && rect.top < vh && rect.left < vw;
+            const zeroRect = { top: 0, left: 0, bottom: 0, right: 0, width: 0, height: 0, x: 0, y: 0 };
+            const entry = {
+              time: nowMs(),
+              target,
+              boundingClientRect: rect,
+              intersectionRect: isIntersecting ? rect : zeroRect,
+              rootBounds: { top: 0, left: 0, bottom: vh, right: vw, width: vw, height: vh, x: 0, y: 0 },
+              intersectionRatio: isIntersecting ? 1 : 0,
+              isIntersecting,
+              isVisible: isIntersecting,
+            };
+            stats.boostedIntersections += 1;
+            if (doc.documentElement) {
+              doc.documentElement.setAttribute('data-trb-boost-io', String(stats.boostedIntersections));
+            }
+            try {
+              this._cb([entry], this);
+            } catch (err) {
+              setTimeout(() => {
+                throw err;
+              }, 0);
+            }
+          });
+        }
+        unobserve(target) {
+          this._targets.delete(target);
+          this._native.unobserve(target);
+        }
+        disconnect() {
+          this._targets.clear();
+          this._native.disconnect();
+        }
+        takeRecords() {
+          return this._native.takeRecords();
+        }
+      }
+      try {
+        win.IntersectionObserver = BoostedIntersectionObserver;
+      } catch {}
+    }
+
     win.requestAnimationFrame = raf;
     win.cancelAnimationFrame = caf;
     if (nativeRic) {
       win.requestIdleCallback = ric;
       win.cancelIdleCallback = cic;
     }
-    const api = { isBoostOn, stats, flush: () => runBatch(true), BOOST_ATTR, TICK_EVENT };
+    const api = { isBoostOn, isNativeHidden, stats, flush: () => runBatch(true), BOOST_ATTR, TICK_EVENT };
     // Install marker readable from the isolated content-script world (proves the MAIN-world shim is live)
     try {
       if (doc.documentElement) doc.documentElement.setAttribute('data-trb-shim', '1');
@@ -581,12 +751,13 @@
     } catch {
       win.__trbHiddenTabBoost = api;
     }
-    // Return to native rAF/rIC as soon as the tab is visible again; wake pending queue on TRB_TICK
+    // Return to native rAF/rIC as soon as the tab is truly visible again; wake pending queue on TRB_TICK
     if (typeof doc.addEventListener === 'function') {
       doc.addEventListener('visibilitychange', () => {
-        if (!doc.hidden) handOffToNative();
+        if (!isNativeHidden()) handOffToNative();
       });
       doc.addEventListener(TICK_EVENT, () => {
+        notifyVisibleIfNeeded();
         if (queue.size || idleQueue.size) runBatch(true);
       });
     }
@@ -610,8 +781,8 @@
   }
 
   // 規劃 ⋯ 候選按鈕的觸發步驟：
-  // 1. 對首位高分表頭候選（或唯一候選），先嘗試原生 click；若完全沒開出浮層，改在同一顆按鈕上升級為
-  //    synthetic（hover 預熱 + 完整 pointer/mouse + click）與 keyboard（focus + Enter），避免誤點下方貼文的 ⋯。
+  // 1. 對首位高分表頭候選（或唯一候選），先嘗試原生 click；若完全沒開出浮層且未展開（aria-expanded 未變 true），
+  //    再在同一顆按鈕上升級為 synthetic（hover 預熱 + 完整 pointer/mouse + click）與 keyboard（focus + Enter）。
   // 2. 若仍有其他候選，僅在表頭候選全數無效後作為備援嘗試。
   function buildMenuTriggerPlan(candidates, { isHidden = false } = {}) {
     const list = Array.isArray(candidates) ? candidates.slice(0, 3) : [];
@@ -621,7 +792,7 @@
     plan.push({
       candidateIdx: 0,
       triggerMode: 'click',
-      waitMs: isHidden ? 3200 : 2000,
+      waitMs: isHidden ? 3600 : 2000,
     });
     plan.push({
       candidateIdx: 0,
@@ -645,6 +816,12 @@
       });
     }
     return plan;
+  }
+
+  // 當同一顆按鈕前一次嘗試已出現浮層，或已把 aria-expanded 切為 "true"（代表 React 已收到點擊），
+  // 絕不可再對同一顆按鈕直接補點（會把它 toggle 關成 false）。
+  function shouldSkipSameCandidateRetry({ hadPortal = false, expAfter = null } = {}) {
+    return Boolean(hadPortal || expAfter === 'true');
   }
 
   // 候選選單按鈕評分函式（純邏輯，方便測試）：防止誤點 IG / 鈴鐺 / 分享 / 切換鈕
@@ -1821,6 +1998,7 @@
       boostAttrActive: Boolean(raw.boostAttrActive),
       frames: Number.isFinite(Number(raw.frames)) ? Math.max(0, Math.round(Number(raw.frames))) : 0,
       idleCallbacks: Number.isFinite(Number(raw.idleCallbacks)) ? Math.max(0, Math.round(Number(raw.idleCallbacks))) : 0,
+      ioCallbacks: Number.isFinite(Number(raw.ioCallbacks)) ? Math.max(0, Math.round(Number(raw.ioCallbacks))) : 0,
       bgKeepAlive: bgRaw
         ? {
             connected: Boolean(bgRaw.connected),
@@ -1953,6 +2131,7 @@
         boostAttrActive: Boolean(ctx.hiddenBoost?.boostAttrActive),
         frames: Number(ctx.hiddenBoost?.frames) || 0,
         idleCallbacks: Number(ctx.hiddenBoost?.idleCallbacks) || 0,
+        ioCallbacks: Number(ctx.hiddenBoost?.ioCallbacks) || 0,
       },
       domSnapshot: {
         menuCandidates: Array.isArray(ctx.domSnapshot?.menuCandidates)
@@ -2035,6 +2214,7 @@
     scoreMenuCandidate,
     classifyAddedMenuNode,
     buildMenuTriggerPlan,
+    shouldSkipSameCandidateRetry,
     normalizeAutoSession,
     buildAutoSession,
     reconcileAutoSession,
@@ -3879,28 +4059,40 @@
       throw new Error('找不到頭像旁的 ⋯ 按鈕（請確認在個人主頁頂部）');
     }
 
-    const matchTargetMenuAction = (roots) => {
+    const matchTargetMenuAction = (roots, preferredRoot = null) => {
       if (requiredAction === 'report') {
-        return findMenuActionItemWithRoot(getReportMenuMatchers(), { addedRoots: roots });
+        return findMenuActionItemWithRoot(getReportMenuMatchers(), { addedRoots: roots, preferredRoot });
       }
       if (requiredAction === 'block') {
-        return findMenuActionItemWithRoot(getBlockActionMatchers(), { addedRoots: roots });
+        return findMenuActionItemWithRoot(getBlockActionMatchers(), { addedRoots: roots, preferredRoot });
       }
       return (
-        findMenuActionItemWithRoot(getReportMenuMatchers(), { addedRoots: roots }) ||
-        findMenuActionItemWithRoot(getBlockActionMatchers(), { addedRoots: roots })
+        findMenuActionItemWithRoot(getReportMenuMatchers(), { addedRoots: roots, preferredRoot }) ||
+        findMenuActionItemWithRoot(getBlockActionMatchers(), { addedRoots: roots, preferredRoot })
       );
     };
 
+    const resolveAriaControlledRoot = (btn) => {
+      if (!btn || !btn.isConnected) return { id: '', node: null };
+      const rawIds = (btn.getAttribute('aria-controls') || btn.getAttribute('aria-owns') || '').trim();
+      if (!rawIds) return { id: '', node: null };
+      const ids = rawIds.split(/\s+/).filter(Boolean);
+      for (const id of ids) {
+        const node = document.getElementById(id);
+        if (node && !hostEl.contains(node)) return { id, node };
+      }
+      return { id: ids[0] || '', node: null };
+    };
+
     const main = getMainRoot();
-    const plan = buildMenuTriggerPlan(candidates, { isHidden: document.hidden });
-    const portalSeenByCandidate = new Map();
+    const plan = buildMenuTriggerPlan(candidates, { isHidden: isDocTrulyHidden() });
+    const skipSameCandidateRetry = new Map();
     let lastMenuSummary = '';
     const attempts = [];
 
     for (let stepIdx = 0; stepIdx < plan.length; stepIdx += 1) {
       const step = plan[stepIdx];
-      if (step.onlyWhenNoPortal && portalSeenByCandidate.get(step.candidateIdx)) {
+      if (step.onlyWhenNoPortal && skipSameCandidateRetry.get(step.candidateIdx)) {
         continue;
       }
       let cand = candidates[step.candidateIdx];
@@ -3936,7 +4128,7 @@
       // Menus are portals outside <main>: search those first; in-main additions (lazy-loaded posts) last
       const orderedRoots = () => [...insideRoots, ...outsideRoots]; // searched from the end -> outside first
 
-      const hiddenAtClick = document.hidden;
+      const hiddenAtClick = isDocTrulyHidden();
       const expBefore = el.isConnected ? el.getAttribute('aria-expanded') : null;
       let clicked = false;
       let found = null;
@@ -3948,32 +4140,41 @@
         } else {
           clicked = smartClick(el);
         }
-        if (clicked && document.hidden) {
+        if (clicked && isDocTrulyHidden()) {
           pulseHiddenTabBoost();
         }
-        found = !clicked ? null : await waitFor(() => {
-          const roots = orderedRoots();
-          return matchTargetMenuAction(roots);
-        }, step.waitMs);
+        const probeMenu = () => {
+          const ctrl = resolveAriaControlledRoot(el);
+          const roots = ctrl.node ? [...orderedRoots(), ctrl.node] : orderedRoots();
+          return matchTargetMenuAction(roots, ctrl.node);
+        };
+        found = !clicked ? null : await waitFor(probeMenu, step.waitMs);
+        // 若按鈕已從 false 切為 true（React 已開啟狀態）但背景分頁浮層尚在載入，再喚醒一次並補等 1.5 秒
+        if (!found && clicked && el.isConnected && el.getAttribute('aria-expanded') === 'true' && expBefore !== 'true') {
+          if (isDocTrulyHidden()) pulseHiddenTabBoost();
+          found = await waitFor(probeMenu, 1500);
+        }
       } finally {
         if (clickObserver) clickObserver.disconnect();
       }
 
       const expAfter = el.isConnected ? el.getAttribute('aria-expanded') : null;
+      const ctrlInfo = resolveAriaControlledRoot(el);
       const expNote =
         expBefore !== expAfter
           ? `·exp:${expBefore ?? 'null'}->${expAfter ?? 'null'}`
           : expAfter !== null
             ? `·exp:${expAfter}`
             : '';
+      const ctrlNote = ctrlInfo.id ? `·ctrl:${ctrlInfo.node ? 'ok' : 'miss'}` : '';
 
-      if (outsideRoots.length > 0) {
-        portalSeenByCandidate.set(step.candidateIdx, true);
+      if (shouldSkipSameCandidateRetry({ hadPortal: outsideRoots.length > 0, expAfter })) {
+        skipSameCandidateRetry.set(step.candidateIdx, true);
       }
 
       attempts.push(
         `${strategy || '?'}·${step.triggerMode}${clicked ? '' : '·節點已失效'}${hiddenAtClick ? '·背景' : '·前景'}` +
-          `·浮層${outsideRoots.length}/貼文${insideRoots.length}${expNote}`
+          `·浮層${outsideRoots.length}/貼文${insideRoots.length}${expNote}${ctrlNote}`
       );
       lastMenuAttempts = attempts.slice(-5);
       if (found) return { alreadyBlocked: false, strategy, menuRoot: found.root };
@@ -3992,9 +4193,11 @@
           .filter(Boolean)
           .slice(0, 3)
           .join('、');
+      } else if (ctrlInfo.node && ctrlInfo.node.isConnected) {
+        lastMenuSummary = normalizeUiText(ctrlInfo.node.textContent).slice(0, 60);
       }
 
-      if (outsideRoots.length > 0 || menuItems.length > 0 || getTopMenu() || getTopDialog()) {
+      if (outsideRoots.length > 0 || menuItems.length > 0 || expAfter === 'true' || getTopMenu() || getTopDialog()) {
         await dismissOverlays({ force: true });
         await sleep(220);
       } else {
@@ -4002,9 +4205,9 @@
       }
     }
 
-    const anyHidden = attempts.some((a) => a.includes('·背景')) || document.hidden;
+    const anyHidden = attempts.some((a) => a.includes('·背景')) || isDocTrulyHidden();
     const bgHint = anyHidden
-      ? `；背景分頁，shim=${isPageShimInstalled() ? '已安裝' : '未安裝'}，加速影格 ${readHiddenBoostFrames()}/idle ${readHiddenBoostIdle()}`
+      ? `；背景分頁，shim=${isPageShimInstalled() ? '已安裝' : '未安裝'}，加速影格 ${readHiddenBoostFrames()}/idle ${readHiddenBoostIdle()}/io ${readHiddenBoostIo()}`
       : '';
     const actionLabel = requiredAction === 'block' ? '封鎖選單' : requiredAction === 'report' ? '檢舉選單' : '檢舉/封鎖選單';
     throw new Error(
@@ -4884,6 +5087,15 @@
     return Boolean(storageHydrated && state.enabled && (isAutoOwnedByTab(state, TAB_SESSION_ID) || busy));
   }
 
+  function isDocTrulyHidden() {
+    try {
+      if (window.__trbHiddenTabBoost && typeof window.__trbHiddenTabBoost.isNativeHidden === 'function') {
+        return Boolean(window.__trbHiddenTabBoost.isNativeHidden());
+      }
+    } catch {}
+    return Boolean(document.hidden);
+  }
+
   function setHiddenTabBoost(on) {
     const root = document.documentElement;
     if (!root) return;
@@ -4897,6 +5109,11 @@
     }
     const renew = () => root.setAttribute(HIDDEN_BOOST_ATTR, String(Date.now() + HIDDEN_BOOST_TTL_MS));
     renew();
+    if (isDocTrulyHidden()) {
+      try {
+        document.dispatchEvent(new Event(HIDDEN_BOOST_TICK_EVENT));
+      } catch {}
+    }
     hiddenBoostTimer = setInterval(renew, 5000);
   }
 
@@ -4913,7 +5130,7 @@
     if (root) {
       root.setAttribute(HIDDEN_BOOST_ATTR, String(now + HIDDEN_BOOST_TTL_MS));
     }
-    if (document.hidden) {
+    if (isDocTrulyHidden()) {
       try {
         document.dispatchEvent(new Event(HIDDEN_BOOST_TICK_EVENT));
       } catch {}
@@ -4926,6 +5143,10 @@
 
   function readHiddenBoostIdle() {
     return Number(document.documentElement?.getAttribute('data-trb-boost-idle')) || 0;
+  }
+
+  function readHiddenBoostIo() {
+    return Number(document.documentElement?.getAttribute('data-trb-boost-io')) || 0;
   }
 
   function isPageShimInstalled() {
@@ -5110,6 +5331,7 @@
         boostAttrActive: Number(document.documentElement?.getAttribute(HIDDEN_BOOST_ATTR)) > now,
         frames: readHiddenBoostFrames(),
         idleCallbacks: readHiddenBoostIdle(),
+        ioCallbacks: readHiddenBoostIo(),
         bgKeepAlive: {
           connected: bgInfo.connected,
           tickCount: bgInfo.tickCount,
@@ -5808,6 +6030,7 @@
         boostAttrActive: Number(document.documentElement?.getAttribute(HIDDEN_BOOST_ATTR)) > now,
         frames: readHiddenBoostFrames(),
         idleCallbacks: readHiddenBoostIdle(),
+        ioCallbacks: readHiddenBoostIo(),
       },
       domSnapshot: collectDomSnapshot(),
       stats: getCachedStats(),
