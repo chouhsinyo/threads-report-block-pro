@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Threads 檢舉＋封鎖小幫手 Pro
 // @namespace    chouhsinyo/threads-report-block-pro
-// @version      2.4.2
+// @version      2.4.3
 // @description  全新設計的 Threads 網頁版封鎖＋檢舉工作台（預設為只封鎖模式，支援背景分頁持續執行）：一鍵開關啟用/停用、Shadow DOM 隔離介面、信心分數選單定位、狀態機檢舉引擎、MutationObserver 即時偵測與分片低記憶體儲存、自動重試與封鎖驗證、白名單與本人帳號保護、風控熔斷與多語系支援。
 // @icon         data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0Ij48ZGVmcz48bGluZWFyR3JhZGllbnQgaWQ9ImJnIiB4MT0iMCIgeTE9IjAiIHgyPSIxIiB5Mj0iMSI+PHN0b3Agb2Zmc2V0PSIwJSIgc3RvcC1jb2xvcj0iIzFmMjIyOCIvPjxzdG9wIG9mZnNldD0iMTAwJSIgc3RvcC1jb2xvcj0iIzExMTIxNiIvPjwvbGluZWFyR3JhZGllbnQ+PGxpbmVhckdyYWRpZW50IGlkPSJzaGllbGQiIHgxPSIwIiB5MT0iMCIgeDI9IjEiIHkyPSIxIj48c3RvcCBvZmZzZXQ9IjAlIiBzdG9wLWNvbG9yPSIjZmY2YjZiIi8+PHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjYzkyYTJhIi8+PC9saW5lYXJHcmFkaWVudD48L2RlZnM+PHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTQiIGZpbGw9InVybCgjYmcpIi8+PHBhdGggZD0iTTMyIDhMNTIgMTZWMzFDNTIgNDQuMiA0My40IDUzLjYgMzIgNTdDMjAuNiA1My42IDEyIDQ0LjIgMTIgMzFWMTZMMzIgOFoiIGZpbGw9InVybCgjc2hpZWxkKSIvPjxjaXJjbGUgY3g9IjMyIiBjeT0iMzEiIHI9IjExIiBmaWxsPSJub25lIiBzdHJva2U9IiNmZmZmZmYiIHN0cm9rZS13aWR0aD0iNC4yIi8+PGxpbmUgeDE9IjI0LjUiIHkxPSIzOC41IiB4Mj0iMzkuNSIgeTI9IjIzLjUiIHN0cm9rZT0iI2ZmZmZmZiIgc3Ryb2tlLXdpZHRoPSI0LjIiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPjwvc3ZnPg==
 // @downloadURL  https://github.com/chouhsinyo/threads-report-block-pro/raw/main/threads-report-block-pro.user.js
@@ -21,7 +21,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '2.4.2';
+  const VERSION = '2.4.3';
   const META_STORAGE_KEY = 'trb_pro_meta_v3';
   const QUEUE_STORAGE_KEY = 'trb_pro_queue_v3';
   const DONE_BUCKET_PREFIX = 'trb_pro_done_b';
@@ -138,7 +138,7 @@
     followActionPattern: /^(追蹤|追蹤對方|追蹤中|已追蹤|已要求|已提出要求|已送出要求|关注|回关|已关注|已请求|follow|follow back|following|requested)$/i,
     editProfile: ['編輯個人檔案', '编辑个人主页', '编辑主页', '编辑个人资料', 'Edit profile'],
     moreAriaPattern: /更多|更多選項|更多选项|\bmore\b/i,
-    nonMenuAriaPattern: /instagram|通知|鈴鐺|铃铛|分享|轉發|转发|訊息|消息|search|notif|bell|share|message/i,
+    nonMenuAriaPattern: /instagram|通知|提醒|鈴鐺|铃铛|訂閱|订阅|靜音|静音|分享|轉發|转发|訊息|消息|私訊|私信|複製|复制|連結|链接|追蹤|关注|搜尋|搜索|返回|關閉|关闭|頭像|头像|驗證|验证|search|notif|bell|alert|remind|subscrib|mute|share|message|copy|link|follow|back|close|avatar|profile picture|verified/i,
     report: ['檢舉', '舉報', '举报', 'Report'],
     reportWithHandlePattern: /^(檢舉|舉報|举报|report)\s+@?[a-z0-9._]+$/i,
     block: ['封鎖', '拉黑', '屏蔽', 'Block'],
@@ -169,19 +169,34 @@
       '该账号发布的内容不应该显示在 Threads 上',
       "It's posting content that shouldn't be on Threads",
     ],
-    submitReport: ['提交檢舉', '送出檢舉', '提交举报', 'Submit report'],
+    submitReport: ['提交檢舉', '送出檢舉', '提交举报', 'Submit report', '提交', '送出', 'Submit'],
+    reportInfoHeaders: ['關於檢舉', '关于举报', 'About reporting'],
     nextStep: ['下一步', '繼續', '继续', 'Next', 'Continue'],
     reportSuccess: [
       '謝謝你的意見回饋',
       '謝謝你檢舉這個個人檔案',
       '感謝你的意見回饋',
       '感謝你檢舉這個個人檔案',
+      '感謝你告知我們',
+      '謝謝你告知我們',
+      '謝謝你的檢舉',
+      '感謝你的檢舉',
+      '感謝你檢舉',
+      '謝謝你檢舉',
+      '已收到你的檢舉',
+      '已提交檢舉',
       '感谢你的反馈',
       '感谢你举报此个人主页',
       '感谢你举报该个人资料',
+      '感谢你告诉我们',
+      '感谢你举报',
+      '谢谢你举报',
+      '已收到你的举报',
       'Thanks for letting us know',
       'Thanks for reporting this profile',
       'Thank you for reporting this profile',
+      'Thanks for reporting',
+      'Thank you for reporting',
     ],
     done: ['完成', '關閉', '关闭', 'Done', 'Close'],
     notFound: [
@@ -294,16 +309,68 @@
     return resolveReason(fallbackId).id;
   }
 
-  // 候選選單按鈕評分函式（純邏輯，方便測試）：防止誤點 IG / 鈴鐺 / 分享
-  function scoreMenuCandidate({ inFollowersRow, isRightmostInRow, hasMoreAria, hasThreeDotSvg, isAnchor, ariaLabel }) {
+  // 候選選單按鈕評分函式（純邏輯，方便測試）：防止誤點 IG / 鈴鐺 / 分享 / 切換鈕
+  function scoreMenuCandidate({
+    inFollowersRow,
+    isRightmostInRow,
+    hasMoreAria,
+    hasThreeDotSvg,
+    hasMenuPopupAttr = false,
+    hasTogglePressed = false,
+    isAnchor,
+    ariaLabel,
+  }) {
     if (isAnchor) return -100;
+    if (hasTogglePressed) return -100;
     if (ariaLabel && UI_TEXT.nonMenuAriaPattern.test(ariaLabel)) return -100;
+    // 僅在同一排但既非最右、也無「更多」標籤／三圓點 SVG／menu 屬性（典型為無標籤的鈴鐺／分享鈕）→ 明確排除
+    if (inFollowersRow && !isRightmostInRow && !hasMoreAria && !hasThreeDotSvg && !hasMenuPopupAttr) {
+      return -50;
+    }
     let score = 0;
     if (inFollowersRow) score += 35;
     if (isRightmostInRow) score += 25;
     if (hasMoreAria) score += 50;
     if (hasThreeDotSvg) score += 45;
+    if (hasMenuPopupAttr) score += 30;
     return score;
+  }
+
+  // 背景分頁 CSS 淡入動畫可能暫停在 opacity: 0；當分頁在背景且非 pointer-events: none 時放寬可見判定
+  function isVisibilityStyleAllowed(
+    style,
+    { isDocHidden = false, allowZeroOpacityWhenHidden = false } = {}
+  ) {
+    if (!style) return false;
+    if (style.display === 'none' || style.visibility === 'hidden') return false;
+    const opacity = parseFloat(style.opacity);
+    if (opacity === 0) {
+      if (allowZeroOpacityWhenHidden && isDocHidden && style.pointerEvents !== 'none') {
+        return true;
+      }
+      return false;
+    }
+    return true;
+  }
+
+  // 同名對話框元素去重：真實按鈕永遠勝過標題／純文字，同層級以較靠下方者（底部送出按鈕）勝過頂部標題列
+  function pickPreferredDialogEntry(existing, incoming) {
+    if (!existing) return incoming;
+    if (incoming.priority !== existing.priority) {
+      return incoming.priority > existing.priority ? incoming : existing;
+    }
+    if (incoming.top !== existing.top) {
+      return incoming.top > existing.top ? incoming : existing;
+    }
+    return existing;
+  }
+
+  // 全域快捷鍵事件過濾：僅回應真實使用者按鍵，絕不讓腳本內部 dismissOverlays() 派發的合成 Esc 中止自動模式
+  function shouldHandleKeydownEvent(e, { isInternalDispatch = false } = {}) {
+    if (!e || isInternalDispatch) return false;
+    if (e.isComposing) return false;
+    if (e.isTrusted === false) return false;
+    return true;
   }
 
   // 狀態機純決策函式：根據目前最上層 Dialog 的可見文字、按鈕與是否已選取 radio 決定下一步
@@ -348,10 +415,8 @@
     if (submitBtn) {
       return { action: 'click', targetText: submitBtn, label: '提交檢舉' };
     }
-    if (
-      reason.infoHeaders &&
-      reason.infoHeaders.some((hdr) => dialogText.toLowerCase().includes(normalizeUiText(hdr).toLowerCase()))
-    ) {
+    const infoHeaders = [...(reason.infoHeaders || []), ...(UI_TEXT.reportInfoHeaders || [])];
+    if (infoHeaders.some((hdr) => dialogText.toLowerCase().includes(normalizeUiText(hdr).toLowerCase()))) {
       const reportSubmitBtn = buttons.find((b) => matchUiCandidates(b, UI_TEXT.report));
       if (reportSubmitBtn) {
         return { action: 'click', targetText: reportSubmitBtn, label: '說明頁「檢舉」（送出）' };
@@ -391,6 +456,14 @@
       const shouldntBtn = buttons.find((b) => matchUiCandidates(b, UI_TEXT.shouldntBeOnThreads));
       if (shouldntBtn) {
         return { action: 'click', targetText: shouldntBtn, label: '內容不應該顯示在 Threads 上' };
+      }
+    }
+
+    // 8. 兜底：若說明／確認頁沒有上層選單與理由選項，但有真實可點擊的「檢舉 / Report」送出鈕
+    if (dialogText.length > 25) {
+      const fallbackReportSubmit = buttons.find((b) => matchUiCandidates(b, UI_TEXT.report));
+      if (fallbackReportSubmit) {
+        return { action: 'click', targetText: fallbackReportSubmit, label: '確認「檢舉」（送出）' };
       }
     }
 
@@ -1307,6 +1380,9 @@
     resolveReason,
     inferReasonFromNote,
     scoreMenuCandidate,
+    isVisibilityStyleAllowed,
+    pickPreferredDialogEntry,
+    shouldHandleKeydownEvent,
     decideReportWizardAction,
     parseList,
     parseListWithStats,
@@ -2195,10 +2271,10 @@
     return document.querySelector('main, [role="main"]') || document.body;
   }
 
-  function visible(el) {
+  function visible(el, { allowZeroOpacityWhenHidden = false } = {}) {
     if (!el || !el.isConnected) return false;
     const style = getComputedStyle(el);
-    if (style.display === 'none' || style.visibility === 'hidden' || parseFloat(style.opacity) === 0) {
+    if (!isVisibilityStyleAllowed(style, { isDocHidden: document.hidden, allowZeroOpacityWhenHidden })) {
       return false;
     }
     const rect = el.getBoundingClientRect();
@@ -2229,23 +2305,26 @@
     return true;
   }
 
-  function getTopDialog() {
+  function getTopDialog({ allowZeroOpacityWhenHidden = true } = {}) {
+    const visOpts = { allowZeroOpacityWhenHidden };
     const dialogs = [...document.querySelectorAll('[role="dialog"]')].filter(
-      (d) => !hostEl.contains(d) && visible(d)
+      (d) => !hostEl.contains(d) && visible(d, visOpts)
     );
     return dialogs.length ? dialogs[dialogs.length - 1] : null;
   }
 
-  function getTopMenu() {
+  function getTopMenu({ allowZeroOpacityWhenHidden = true } = {}) {
+    const visOpts = { allowZeroOpacityWhenHidden };
     const menus = [...document.querySelectorAll('[role="menu"]')].filter(
-      (m) => !hostEl.contains(m) && visible(m)
+      (m) => !hostEl.contains(m) && visible(m, visOpts)
     );
     return menus.length ? menus[menus.length - 1] : null;
   }
 
   function getClickableElementsIn(
     root,
-    selector = '[role="button"],[role="menuitem"],button,[role="link"],[role="radio"],[role="option"],[role="listitem"],[tabindex]'
+    selector = '[role="button"],[role="menuitem"],button,[role="link"],[role="radio"],[role="option"],[role="listitem"],[tabindex]:not([tabindex="-1"])',
+    visOpts = {}
   ) {
     const scope = root || document;
     const seen = new Set();
@@ -2254,7 +2333,7 @@
       if (hostEl.contains(el) || seen.has(el)) continue;
       const rawText = el.textContent;
       if (!rawText || rawText.length > 160) continue;
-      if (!visible(el)) continue;
+      if (!visible(el, visOpts)) continue;
       seen.add(el);
       out.push(el);
     }
@@ -2272,19 +2351,36 @@
       preferLast = false,
       maxTop = Infinity,
       allowLeafFallback = undefined,
+      allowZeroOpacityWhenHidden = false,
+      allowSelfMatch = false,
     } = {}
   ) {
     const scope = root || document;
     const isWholeDoc = scope === document || scope === document.body || scope === document.documentElement;
     const canLeafFallback = allowLeafFallback !== undefined ? Boolean(allowLeafFallback) : !isWholeDoc;
+    const visOpts = { allowZeroOpacityWhenHidden };
 
     const hits = [];
+    if (allowSelfMatch && scope && scope.nodeType === 1 && !hostEl.contains(scope) && typeof scope.matches === 'function') {
+      if (scope.matches(selector)) {
+        const txt = scope.textContent;
+        if (
+          txt &&
+          txt.length <= 180 &&
+          matchUiCandidates(txt, candidates, { allowSubstring }) &&
+          visible(scope, visOpts) &&
+          !(maxTop < Infinity && scope.getBoundingClientRect().top > maxTop)
+        ) {
+          hits.push(scope);
+        }
+      }
+    }
     for (const el of scope.querySelectorAll(selector)) {
       if (hostEl.contains(el)) continue;
       const txt = el.textContent;
       if (!txt || txt.length > 180) continue;
       if (!matchUiCandidates(txt, candidates, { allowSubstring })) continue;
-      if (!visible(el)) continue;
+      if (!visible(el, visOpts)) continue;
       if (maxTop < Infinity && el.getBoundingClientRect().top > maxTop) continue;
       hits.push(el);
     }
@@ -2298,29 +2394,80 @@
 
     // 備援：葉節點文字精確匹配（僅限 dialog / menu / portal 等局部小容器）
     const leafHits = [];
+    if (allowSelfMatch && scope && scope.nodeType === 1 && !hostEl.contains(scope) && scope.children.length === 0) {
+      const txt = scope.textContent;
+      if (
+        txt &&
+        txt.length <= 180 &&
+        matchUiCandidates(txt, candidates, { allowSubstring }) &&
+        visible(scope, visOpts) &&
+        !(maxTop < Infinity && scope.getBoundingClientRect().top > maxTop)
+      ) {
+        leafHits.push(scope);
+      }
+    }
     for (const el of scope.querySelectorAll('span,div')) {
       if (hostEl.contains(el) || el.children.length !== 0) continue;
       const txt = el.textContent;
       if (!txt || txt.length > 180) continue;
       if (!matchUiCandidates(txt, candidates, { allowSubstring })) continue;
-      if (!visible(el)) continue;
+      if (!visible(el, visOpts)) continue;
       if (maxTop < Infinity && el.getBoundingClientRect().top > maxTop) continue;
       leafHits.push(el);
     }
     const leaf = leafHits.pop();
-    return leaf ? leaf.closest('[role="button"],[role="menuitem"],button,[role="radio"],[tabindex]') || leaf : null;
+    return leaf
+      ? leaf.closest('[role="button"],[role="menuitem"],button,[role="radio"],[tabindex]:not([tabindex="-1"])') || leaf
+      : null;
   }
 
-  // M2 修復：僅在已出現的 menu / dialog / 頂層 portal 浮層內尋找檢舉或封鎖選單項，
-  // 選單尚未出現時絕不掃描包含千篇貼文的 main 或全頁 span/div。
-  function findMenuActionItem(matchers) {
-    const menuScope = getTopMenu() || getTopDialog();
-    if (menuScope) {
-      return findByTexts(matchers, {
-        root: menuScope,
+  // v2.4.3 修復：只在點擊後新出現的節點、標準 menu/dialog、role="menuitem"，
+  // 以及 main 祖先鏈（含 #mount_0_0_xx 與 body）中不包含 main 的獨立 Portal 兄弟容器內尋找選單項，
+  // 徹底解決 Meta 省略 role="menu" 且 Portal 掛在 React 根容器內的漏抓問題，同時維持零全頁掃描。
+  function findMenuActionItemWithRoot(
+    matchers,
+    { addedRoots = null, preferredRoot = null, allowZeroOpacityWhenHidden = true } = {}
+  ) {
+    const main = getMainRoot();
+    const searchInRoot = (root, { preferLast = true, allowSelfMatch = false } = {}) => {
+      if (!root || !root.isConnected || hostEl.contains(root)) return null;
+      if (root === document || root === document.body || root === document.documentElement) return null;
+      if (main && root === main) return null;
+      const hit = findByTexts(matchers, {
+        root,
         selector: '[role="menuitem"],[role="button"],button',
+        preferLast,
         allowLeafFallback: true,
+        allowZeroOpacityWhenHidden,
+        allowSelfMatch,
       });
+      return hit ? { item: hit, root } : null;
+    };
+
+    if (preferredRoot && (!main || !preferredRoot.contains(main))) {
+      const hit = searchInRoot(preferredRoot, { preferLast: true, allowSelfMatch: true });
+      if (hit) return hit;
+    }
+
+    const menuScope = getTopMenu({ allowZeroOpacityWhenHidden }) || getTopDialog({ allowZeroOpacityWhenHidden });
+    if (menuScope) {
+      const hit = searchInRoot(menuScope, { preferLast: false });
+      if (hit) return hit;
+    }
+
+    // 優先只在點擊 ⋯ 後新掛載進 DOM 的節點子樹裡尋找（O(新增節點數)，零誤抓主頁舊按鈕）
+    if (Array.isArray(addedRoots) && addedRoots.length) {
+      const seenAdded = new Set();
+      for (let i = addedRoots.length - 1; i >= 0; i -= 1) {
+        const node = addedRoots[i];
+        if (!node || seenAdded.has(node) || !node.isConnected) continue;
+        seenAdded.add(node);
+        if (hostEl.contains(node) || node === main) continue;
+        if (main && node.contains(main)) continue;
+        if (node.tagName === 'SCRIPT' || node.tagName === 'STYLE' || node.tagName === 'LINK') continue;
+        const hit = searchInRoot(node, { preferLast: true, allowSelfMatch: true });
+        if (hit) return hit;
+      }
     }
 
     // 輕量快查：直接找 role="menuitem"（通常僅 0~8 個節點）
@@ -2329,30 +2476,50 @@
       selector: '[role="menuitem"]',
       preferLast: true,
       allowLeafFallback: false,
+      allowZeroOpacityWhenHidden,
     });
-    if (directMenuItem) return directMenuItem;
+    if (directMenuItem) {
+      const root = directMenuItem.closest('[role="menu"],[role="dialog"]') || directMenuItem.parentElement;
+      return { item: directMenuItem, root };
+    }
 
-    // 備援：只檢查掛在 document.body 末尾且「不包含 main」的獨立 Portal 浮層（防 Meta A/B 省略 role="menu"）
-    const main = getMainRoot();
-    const bodyChildren = document.body ? document.body.children : [];
-    let checkedPortals = 0;
-    for (let i = bodyChildren.length - 1; i >= 0 && checkedPortals < 6; i -= 1) {
-      const child = bodyChildren[i];
-      if (!child || child === hostEl || child === main) continue;
-      if (main && child.contains(main)) continue;
-      if (child.tagName === 'SCRIPT' || child.tagName === 'STYLE' || child.tagName === 'LINK') continue;
-      if (!child.textContent) continue;
-      checkedPortals += 1;
-      const hit = findByTexts(matchers, {
-        root: child,
-        selector: '[role="menuitem"],[role="button"],button',
-        preferLast: true,
-        allowLeafFallback: true,
-      });
-      if (hit) return hit;
+    // 備援：沿著 main 往上走到 document.body，只掃描各層「不包含 main」的尾部兄弟 Portal 容器
+    // （涵蓋掛在 #mount_0_0_xx 內與 main 平行的浮層容器，以及直接掛在 body 末尾的浮層容器）
+    const visitedParents = new Set();
+    let cur = main && main !== document.body ? main : null;
+    const parentChain = [];
+    while (cur && cur.parentElement && parentChain.length < 6) {
+      parentChain.push({ parent: cur.parentElement, excludeBranch: cur });
+      if (cur.parentElement === document.body) break;
+      cur = cur.parentElement;
+    }
+    if (document.body && !parentChain.some((p) => p.parent === document.body)) {
+      parentChain.push({ parent: document.body, excludeBranch: main });
+    }
+
+    for (const { parent, excludeBranch } of parentChain) {
+      if (!parent || visitedParents.has(parent)) continue;
+      visitedParents.add(parent);
+      const children = parent.children || [];
+      let checkedPortals = 0;
+      for (let i = children.length - 1; i >= 0 && checkedPortals < 6; i -= 1) {
+        const child = children[i];
+        if (!child || child === hostEl || child === excludeBranch || child === main) continue;
+        if (main && child.contains(main)) continue;
+        if (child.tagName === 'SCRIPT' || child.tagName === 'STYLE' || child.tagName === 'LINK') continue;
+        if (!child.textContent) continue;
+        checkedPortals += 1;
+        const hit = searchInRoot(child, { preferLast: true, allowSelfMatch: true });
+        if (hit) return hit;
+      }
     }
 
     return null;
+  }
+
+  function findMenuActionItem(matchers, options = {}) {
+    const res = findMenuActionItemWithRoot(matchers, options);
+    return res ? res.item : null;
   }
 
   // N1 修復：個人主頁頂部雙階段 O(1) 掃描：
@@ -2734,10 +2901,35 @@
     });
   }
 
-  async function dismissOverlays() {
+  let isDispatchingInternalEsc = false;
+
+  function dispatchInternalEscape() {
+    const active = document.activeElement;
+    const target =
+      active && active !== document.body && active !== document.documentElement && !hostEl.contains(active)
+        ? active
+        : document.body || document;
+    const evt = new KeyboardEvent('keydown', {
+      key: 'Escape',
+      code: 'Escape',
+      keyCode: 27,
+      which: 27,
+      bubbles: true,
+      cancelable: true,
+    });
+    isDispatchingInternalEsc = true;
+    try {
+      target.dispatchEvent(evt);
+    } finally {
+      isDispatchingInternalEsc = false;
+    }
+  }
+
+  async function dismissOverlays({ force = false } = {}) {
     for (let i = 0; i < 3; i += 1) {
-      if (!getTopDialog() && !getTopMenu()) break;
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      const hasKnownOverlay = Boolean(getTopDialog() || getTopMenu());
+      if (!hasKnownOverlay && !(force && i === 0)) break;
+      dispatchInternalEscape();
       await sleep(280);
     }
   }
@@ -2827,7 +3019,7 @@
       for (let i = 0; i < limit; i += 1) {
         const node = btnNodes[i];
         if (hostEl.contains(node)) continue;
-        if (!visible(node)) continue;
+        if (!visible(node, { allowZeroOpacityWhenHidden: true })) continue;
         const r = node.getBoundingClientRect();
         if (r.top > topLimit) {
           belowCount += 1;
@@ -2844,23 +3036,31 @@
     const scored = [];
     for (const { b, r } of headerButtons) {
       const isAnchor = b.tagName === 'A' || Boolean(b.closest('a[href]'));
-      const ariaLabel = (
-        b.getAttribute('aria-label') ||
-        b.querySelector('svg[aria-label]')?.getAttribute('aria-label') ||
-        b.querySelector('title')?.textContent ||
-        ''
-      ).trim();
+      const ariaParts = [
+        b.getAttribute('aria-label') || '',
+        b.getAttribute('title') || '',
+        b.querySelector('[aria-label]')?.getAttribute('aria-label') || '',
+        b.querySelector('title')?.textContent || '',
+      ]
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const ariaLabel = ariaParts.join(' ');
       const svg = b.querySelector('svg');
       const inFollowersRow = Boolean(rr && svg && r.top <= mid + 18 && r.bottom >= mid - 18 && r.left > rr.right);
       const isRightmostInRow = inFollowersRow && Math.abs(r.right - maxRightInRow) <= 4;
       const hasMoreAria = Boolean(ariaLabel && UI_TEXT.moreAriaPattern.test(ariaLabel));
       const hasThreeDotSvg = Boolean(svg && svg.querySelectorAll('circle').length === 3);
+      const ariaHasPopup = (b.getAttribute('aria-haspopup') || '').toLowerCase();
+      const hasMenuPopupAttr = ariaHasPopup === 'menu' || ariaHasPopup === 'true';
+      const hasTogglePressed = b.hasAttribute('aria-pressed') || b.hasAttribute('aria-checked');
 
       const score = scoreMenuCandidate({
         inFollowersRow,
         isRightmostInRow,
         hasMoreAria,
         hasThreeDotSvg,
+        hasMenuPopupAttr,
+        hasTogglePressed,
         isAnchor,
         ariaLabel,
       });
@@ -2870,6 +3070,7 @@
       if (inFollowersRow) tags.push(isRightmostInRow ? '同行最右' : '同行');
       if (hasMoreAria) tags.push('更多標籤');
       if (hasThreeDotSvg) tags.push('三圓點SVG');
+      if (hasMenuPopupAttr) tags.push('選單屬性');
 
       scored.push({ el: b, score, strategy: `${tags.join('+')}(${score})` });
     }
@@ -2892,54 +3093,133 @@
       throw new Error('找不到頭像旁的 ⋯ 按鈕（請確認在個人主頁頂部）');
     }
 
+    const main = getMainRoot();
     let lastMenuSummary = '';
     for (const { el, strategy } of candidates.slice(0, 3)) {
-      smartClick(el);
-      const foundItem = await waitFor(() => {
-        return (
-          findMenuActionItem(getReportMenuMatchers()) ||
-          findMenuActionItem(getBlockActionMatchers())
-        );
-      }, 2400);
+      const addedRoots = [];
+      const addedSet = new Set();
+      let clickObserver = null;
+      if (typeof MutationObserver === 'function' && document.body) {
+        clickObserver = new MutationObserver((mutations) => {
+          for (let i = 0; i < mutations.length && addedRoots.length < 60; i += 1) {
+            const added = mutations[i].addedNodes;
+            for (let j = 0; j < added.length && addedRoots.length < 60; j += 1) {
+              const node = added[j];
+              if (!node || node.nodeType !== 1) continue;
+              if (hostEl.contains(node) || addedSet.has(node)) continue;
+              if (node.tagName === 'SCRIPT' || node.tagName === 'STYLE' || node.tagName === 'LINK') continue;
+              if (main && (node === main || node.contains(main))) continue;
+              addedSet.add(node);
+              addedRoots.push(node);
+            }
+          }
+        });
+        clickObserver.observe(document.body, { childList: true, subtree: true });
+      }
 
-      if (foundItem) return { alreadyBlocked: false, strategy };
+      let found = null;
+      try {
+        smartClick(el);
+        found = await waitFor(() => {
+          return (
+            findMenuActionItemWithRoot(getReportMenuMatchers(), { addedRoots }) ||
+            findMenuActionItemWithRoot(getBlockActionMatchers(), { addedRoots })
+          );
+        }, 2400);
+      } finally {
+        if (clickObserver) clickObserver.disconnect();
+      }
 
-      lastMenuSummary = [...document.querySelectorAll('[role="menuitem"]')]
-        .filter((e) => !hostEl.contains(e) && visible(e))
+      if (found) return { alreadyBlocked: false, strategy, menuRoot: found.root };
+
+      const menuItems = [...document.querySelectorAll('[role="menuitem"]')]
+        .filter((e) => !hostEl.contains(e) && visible(e, { allowZeroOpacityWhenHidden: true }))
         .map((e) => e.textContent.trim())
         .filter(Boolean)
-        .slice(0, 5)
-        .join('、');
+        .slice(0, 5);
+      if (menuItems.length) {
+        lastMenuSummary = menuItems.join('、');
+      } else if (addedRoots.length) {
+        lastMenuSummary = addedRoots
+          .filter((n) => n.isConnected && visible(n, { allowZeroOpacityWhenHidden: true }))
+          .map((n) => normalizeUiText(n.textContent).slice(0, 36))
+          .filter(Boolean)
+          .slice(0, 3)
+          .join('、');
+      }
 
-      await dismissOverlays();
+      await dismissOverlays({ force: true });
       await sleep(250);
     }
 
     throw new Error(`點了 ⋯ 但沒出現檢舉/封鎖選單（最後看到：${lastMenuSummary || '無選單'}）`);
   }
 
-  function snapshotDialog(dialog) {
-    const entries = [];
-    const seenTexts = new Set();
+  function isHeadingElement(el) {
+    if (!el || el.nodeType !== 1) return false;
+    if (/^H[1-6]$/.test(el.tagName)) return true;
+    return (el.getAttribute('role') || '').toLowerCase() === 'heading';
+  }
 
-    for (const el of getClickableElementsIn(dialog)) {
+  function isDisabledControl(el) {
+    if (!el || el.nodeType !== 1) return false;
+    if (el.disabled) return true;
+    return el.getAttribute('aria-disabled') === 'true';
+  }
+
+  function isExplicitInteractiveControl(el) {
+    if (!el || el.nodeType !== 1) return false;
+    if (el.tagName === 'BUTTON' || (el.tagName === 'A' && el.hasAttribute('href'))) return true;
+    const role = (el.getAttribute('role') || '').toLowerCase();
+    return role === 'button' || role === 'menuitem' || role === 'radio' || role === 'option' || role === 'link';
+  }
+
+  function snapshotDialog(dialog) {
+    const entriesByText = new Map();
+    const visOpts = { allowZeroOpacityWhenHidden: true };
+
+    const consider = (el, text, priority) => {
+      if (!el || !text || isDisabledControl(el)) return;
+      const rect = el.getBoundingClientRect();
+      const candidate = { el, text, priority, top: rect.top };
+      const prev = entriesByText.get(text);
+      entriesByText.set(text, pickPreferredDialogEntry(prev, candidate));
+    };
+
+    for (const el of getClickableElementsIn(
+      dialog,
+      '[role="button"],[role="menuitem"],button,[role="link"],[role="radio"],[role="option"],[role="listitem"],[tabindex]:not([tabindex="-1"])',
+      visOpts
+    )) {
+      if (isDisabledControl(el)) continue;
+      const isReal = isExplicitInteractiveControl(el);
+      // 略過僅靠 tabindex 聚焦的標題元素（避免頂部標題「檢舉」覆蓋底部送出按鈕「檢舉」）
+      if (!isReal && (isHeadingElement(el) || el.closest('h1,h2,h3,h4,h5,h6,[role="heading"]'))) continue;
       const text = normalizeUiText(el.textContent);
-      if (!text || seenTexts.has(text)) continue;
-      seenTexts.add(text);
-      entries.push({ el, text });
+      if (!text) continue;
+      const priority = isReal && !isHeadingElement(el) ? 3 : 2;
+      consider(el, text, priority);
     }
 
     // 補充葉節點文字（防 Meta 使用純 div 搭配 onClick 而無 role/tabindex）
     for (const leaf of dialog.querySelectorAll('span,div')) {
       if (hostEl.contains(leaf) || leaf.children.length !== 0) continue;
       const text = normalizeUiText(leaf.textContent);
-      if (!text || text.length > 90 || seenTexts.has(text)) continue;
-      if (!visible(leaf)) continue;
-      const target = leaf.closest('[role="button"],[role="menuitem"],[role="radio"],[role="option"],button,[tabindex]') || leaf;
-      seenTexts.add(text);
-      entries.push({ el: target, text });
+      if (!text || text.length > 90) continue;
+      if (!visible(leaf, visOpts)) continue;
+      const interactiveAncestor = leaf.closest(
+        '[role="button"],[role="menuitem"],[role="radio"],[role="option"],button,[role="link"],[tabindex]:not([tabindex="-1"])'
+      );
+      // 若葉節點在標題（h1~h6 / role="heading"）裡且沒有真正的按鈕祖先，絕不當作可點擊按鈕
+      if (!interactiveAncestor && leaf.closest('h1,h2,h3,h4,h5,h6,[role="heading"]')) continue;
+      const target = interactiveAncestor || leaf;
+      if (isDisabledControl(target)) continue;
+      const priority =
+        interactiveAncestor && isExplicitInteractiveControl(interactiveAncestor) ? 3 : interactiveAncestor ? 2 : 1;
+      consider(target, text, priority);
     }
 
+    const entries = [...entriesByText.values()];
     const hasSelectedOption = Boolean(
       dialog.querySelector('[aria-checked="true"], [aria-selected="true"], input[type="radio"]:checked')
     );
@@ -2953,12 +3233,12 @@
   }
 
   async function doReportWizard(reasonId, { allowBlockShortcut = false } = {}) {
-    setStage(2);
     const reason = resolveReason(reasonId);
     const openRes = await openProfileMenu();
     if (openRes.alreadyBlocked) return { alreadyBlocked: true, blockedViaShortcut: false };
+    setStage(2);
 
-    const reportMenuItem = findMenuActionItem(getReportMenuMatchers());
+    const reportMenuItem = findMenuActionItem(getReportMenuMatchers(), { preferredRoot: openRes.menuRoot });
     await clickStep('檢舉', reportMenuItem);
 
     const firstDialog = await waitFor(getTopDialog, 5000);
@@ -2970,6 +3250,7 @@
     let stagnantTicks = 0;
     let lastClickedBtn = null;
     let triedBlockShortcut = false;
+    let submittedReport = false;
 
     for (let turn = 0; turn < 28; turn += 1) {
       const rateMsg = findRateLimitMessage();
@@ -2977,8 +3258,15 @@
 
       const dlg = getTopDialog();
       if (!dlg) {
-        await sleep(300);
-        if (!getTopDialog()) break;
+        const nextDlg = await waitFor(getTopDialog, 1600);
+        if (!nextDlg) {
+          const postRateMsg = findRateLimitMessage();
+          if (postRateMsg) throw new RateLimitError(`偵測到 Threads 限流提示：${postRateMsg}`);
+          if (submittedReport) {
+            return { alreadyBlocked: false, blockedViaShortcut: false };
+          }
+          break;
+        }
         continue;
       }
 
@@ -3002,7 +3290,13 @@
           await clickStep(decision.label, hit.el);
           const confirmBtn = await waitFor(() => {
             const d2 = getTopDialog();
-            return d2 ? findByTexts(UI_TEXT.block, { root: d2, selector: '[role="button"],button' }) : null;
+            return d2
+              ? findByTexts(UI_TEXT.block, {
+                  root: d2,
+                  selector: '[role="button"],button',
+                  allowZeroOpacityWhenHidden: true,
+                })
+              : null;
           }, 2500);
           if (confirmBtn) await clickStep('確認封鎖', confirmBtn);
           await dismissOverlays();
@@ -3025,6 +3319,12 @@
       if (decision.action === 'click') {
         const hit = snap.buttonEntries.find((b) => b.text === decision.targetText);
         if (hit) {
+          if (
+            decision.label === '提交檢舉' ||
+            decision.label.includes('（送出）')
+          ) {
+            submittedReport = true;
+          }
           if (fingerprint === lastFingerprint) {
             stagnantTicks += 1;
             if (stagnantTicks === 2 && lastClickedBtn && lastClickedBtn.isConnected) {
@@ -3059,13 +3359,20 @@
     await dismissOverlays();
     const openRes = await openProfileMenu();
     if (openRes.alreadyBlocked) return { status: 'blocked', text: '已經封鎖過' };
+    setStage(3);
 
-    const blockMenuItem = findMenuActionItem(getBlockActionMatchers());
+    const blockMenuItem = findMenuActionItem(getBlockActionMatchers(), { preferredRoot: openRes.menuRoot });
     await clickStep('封鎖（選單）', blockMenuItem);
 
     const confirmBtn = await waitFor(() => {
       const dlg = getTopDialog();
-      return dlg ? findByTexts(getBlockActionMatchers(), { root: dlg, selector: '[role="button"],button' }) : null;
+      return dlg
+        ? findByTexts(getBlockActionMatchers(), {
+            root: dlg,
+            selector: '[role="button"],button',
+            allowZeroOpacityWhenHidden: true,
+          })
+        : null;
     }, 5000);
     await clickStep('封鎖（確認視窗）', confirmBtn);
 
@@ -3074,7 +3381,11 @@
     if (!verified) {
       const lingeringDlg = getTopDialog();
       if (lingeringDlg) {
-        const retryConfirm = findByTexts(getBlockActionMatchers(), { root: lingeringDlg, selector: '[role="button"],button' });
+        const retryConfirm = findByTexts(getBlockActionMatchers(), {
+          root: lingeringDlg,
+          selector: '[role="button"],button',
+          allowZeroOpacityWhenHidden: true,
+        });
         if (retryConfirm) {
           smartClick(retryConfirm, { synthetic: true });
           const verified2 = await waitFor(() => isAlreadyBlockedPage(), 4500);
@@ -4523,7 +4834,7 @@
         } catch (err) {
           lastErr = err;
           if (err instanceof UserCancelledError || err instanceof RateLimitError) throw err;
-          await dismissOverlays();
+          await dismissOverlays({ force: true });
           if (attempt < maxAttempts) {
             const retryScope = alreadyReported ? '僅重試封鎖（不再重送檢舉）' : '自動重試';
             addLog(`@${h} 第 ${attempt} 次失敗（${err.message}），1.2 秒後${retryScope}…`, 'warn');
@@ -4628,9 +4939,10 @@
     }
   }
 
-  // 全域快捷鍵（停用時完全不攔截；支援 Shadow DOM 焦點判斷，排除修飾鍵與輸入狀態）
+  // 全域快捷鍵（停用時完全不攔截；支援 Shadow DOM 焦點判斷，排除修飾鍵、輸入狀態與內部合成 Esc）
   document.addEventListener('keydown', (e) => {
-    if (!storageHydrated || !state.enabled || e.isComposing) return;
+    if (!storageHydrated || !state.enabled) return;
+    if (!shouldHandleKeydownEvent(e, { isInternalDispatch: isDispatchingInternalEsc })) return;
 
     if (e.key === 'Escape') {
       clearArmedHotkey();

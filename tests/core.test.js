@@ -799,6 +799,138 @@ test('M1: parseListWithStats accepts capitalized/common-word handles with Chines
   assert.deepEqual(res.skippedSamples, ['Note: 這是詐騙名單', 'List：待封鎖清單', 'This is spam']);
 });
 
+test('v2.4.3: scoreMenuCandidate excludes unlabeled bell/non-rightmost icons, toggle buttons, and reminder labels', () => {
+  // Unlabeled bell sitting to the left of ⋯ in the followers row must be rejected (< 0)
+  assert.equal(
+    core.scoreMenuCandidate({
+      inFollowersRow: true,
+      isRightmostInRow: false,
+      hasMoreAria: false,
+      hasThreeDotSvg: false,
+      isAnchor: false,
+      ariaLabel: '',
+    }) < 0,
+    true
+  );
+
+  // Bell labeled with zh-TW/en reminder/alert/subscribe copy must be rejected
+  for (const label of ['開啟貼文提醒', '提醒', '開啟通知', 'Alerts', 'Subscribe to updates', '靜音']) {
+    assert.equal(
+      core.scoreMenuCandidate({
+        inFollowersRow: true,
+        isRightmostInRow: true,
+        hasMoreAria: false,
+        hasThreeDotSvg: false,
+        isAnchor: false,
+        ariaLabel: label,
+      }) < 0,
+      true,
+      `Expected "${label}" to be rejected`
+    );
+  }
+
+  // Toggle button with aria-pressed must be rejected even if rightmost
+  assert.equal(
+    core.scoreMenuCandidate({
+      inFollowersRow: true,
+      isRightmostInRow: true,
+      hasMoreAria: false,
+      hasThreeDotSvg: false,
+      hasTogglePressed: true,
+      isAnchor: false,
+      ariaLabel: '',
+    }) < 0,
+    true
+  );
+
+  // Real ⋯ button with aria-haspopup="menu" scores even higher
+  const moreWithPopup = core.scoreMenuCandidate({
+    inFollowersRow: true,
+    isRightmostInRow: true,
+    hasMoreAria: true,
+    hasThreeDotSvg: true,
+    hasMenuPopupAttr: true,
+    isAnchor: false,
+    ariaLabel: '更多',
+  });
+  assert.equal(moreWithPopup >= 180, true);
+});
+
+test('v2.4.3: isVisibilityStyleAllowed relaxes opacity:0 only in hidden background tabs when interactive', () => {
+  const zeroOpacity = { display: 'block', visibility: 'visible', opacity: '0', pointerEvents: 'auto' };
+  const inertZeroOpacity = { display: 'block', visibility: 'visible', opacity: '0', pointerEvents: 'none' };
+  const displayNone = { display: 'none', visibility: 'visible', opacity: '1', pointerEvents: 'auto' };
+  const hiddenVis = { display: 'block', visibility: 'hidden', opacity: '1', pointerEvents: 'auto' };
+
+  // Foreground rejects opacity:0 even with allowZeroOpacityWhenHidden
+  assert.equal(core.isVisibilityStyleAllowed(zeroOpacity, { isDocHidden: false, allowZeroOpacityWhenHidden: true }), false);
+  // Background allows fading-in opacity:0 when allowZeroOpacityWhenHidden is true and pointerEvents !== none
+  assert.equal(core.isVisibilityStyleAllowed(zeroOpacity, { isDocHidden: true, allowZeroOpacityWhenHidden: true }), true);
+  // Background rejects opacity:0 if allowZeroOpacityWhenHidden is false or element is pointer-events:none
+  assert.equal(core.isVisibilityStyleAllowed(zeroOpacity, { isDocHidden: true, allowZeroOpacityWhenHidden: false }), false);
+  assert.equal(core.isVisibilityStyleAllowed(inertZeroOpacity, { isDocHidden: true, allowZeroOpacityWhenHidden: true }), false);
+  // Always rejects display:none and visibility:hidden
+  assert.equal(core.isVisibilityStyleAllowed(displayNone, { isDocHidden: true, allowZeroOpacityWhenHidden: true }), false);
+  assert.equal(core.isVisibilityStyleAllowed(hiddenVis, { isDocHidden: true, allowZeroOpacityWhenHidden: true }), false);
+});
+
+test('v2.4.3: pickPreferredDialogEntry lets footer submit button beat top dialog header with identical text (檢舉)', () => {
+  const topHeaderLeaf = { el: 'header-span', text: '檢舉', priority: 1, top: 45 };
+  const topHeaderRole = { el: 'header-btn', text: '檢舉', priority: 3, top: 45 };
+  const bottomSubmitBtn = { el: 'footer-submit', text: '檢舉', priority: 3, top: 360 };
+
+  assert.equal(core.pickPreferredDialogEntry(topHeaderLeaf, bottomSubmitBtn).el, 'footer-submit');
+  assert.equal(core.pickPreferredDialogEntry(bottomSubmitBtn, topHeaderLeaf).el, 'footer-submit');
+  assert.equal(core.pickPreferredDialogEntry(topHeaderRole, bottomSubmitBtn).el, 'footer-submit');
+});
+
+test('v2.4.3: shouldHandleKeydownEvent ignores synthetic/internal Escape so dismissOverlays never aborts auto mode', () => {
+  assert.equal(core.shouldHandleKeydownEvent({ key: 'Escape', isTrusted: false, isComposing: false }), false);
+  assert.equal(
+    core.shouldHandleKeydownEvent({ key: 'Escape', isTrusted: true, isComposing: false }, { isInternalDispatch: true }),
+    false
+  );
+  assert.equal(core.shouldHandleKeydownEvent({ key: 'Escape', isTrusted: true, isComposing: true }), false);
+  assert.equal(core.shouldHandleKeydownEvent({ key: 'Escape', isTrusted: true, isComposing: false }), true);
+});
+
+test('v2.4.3: decideReportWizardAction handles underage info page, shortened submit labels, and expanded success phrases', () => {
+  const underageConfirm = core.decideReportWizardAction(
+    {
+      dialogText: '檢舉 關於檢舉未滿最低年齡限制的用戶 用戶必須年滿 13 歲，才能在 Threads 建立個人檔案。瞭解詳情 檢舉',
+      buttons: ['瞭解詳情', '檢舉'],
+    },
+    'age'
+  );
+  assert.equal(underageConfirm.action, 'click');
+  assert.equal(underageConfirm.targetText, '檢舉');
+
+  const genericInfoConfirm = core.decideReportWizardAction(
+    {
+      dialogText: '關於檢舉垃圾訊息的帳號 我們會依據社群守則審核你的檢舉內容',
+      buttons: ['檢舉'],
+    },
+    'spam'
+  );
+  assert.equal(genericInfoConfirm.action, 'click');
+  assert.equal(genericInfoConfirm.targetText, '檢舉');
+
+  const shortSubmit = core.decideReportWizardAction(
+    { dialogText: '社群守則確認', buttons: ['提交'] },
+    'bot'
+  );
+  assert.equal(shortSubmit.action, 'click');
+  assert.equal(shortSubmit.targetText, '提交');
+
+  const thanksReport = core.decideReportWizardAction(
+    { dialogText: '感謝你告知我們，我們會審核這個個人檔案', buttons: ['封鎖 @troll', '完成'] },
+    'age',
+    { wantBlockShortcut: true, triedBlockShortcut: false }
+  );
+  assert.equal(thanksReport.action, 'click_block_shortcut');
+  assert.equal(thanksReport.targetText, '封鎖 @troll');
+});
+
 
 
 
