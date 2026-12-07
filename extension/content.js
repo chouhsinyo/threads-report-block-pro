@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Threads 檢舉＋封鎖小幫手 Pro
 // @namespace    chouhsinyo/threads-report-block-pro
-// @version      2.5.0
+// @version      2.5.1
 // @description  全新設計的 Threads 網頁版封鎖＋檢舉工作台（預設為只封鎖模式，支援背景分頁持續執行）：一鍵開關啟用/停用、Shadow DOM 隔離介面、信心分數選單定位、狀態機檢舉引擎、MutationObserver 即時偵測與分片低記憶體儲存、自動重試與封鎖驗證、白名單與本人帳號保護、風控熔斷與多語系支援。
 // @icon         data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0Ij48ZGVmcz48bGluZWFyR3JhZGllbnQgaWQ9ImJnIiB4MT0iMCIgeTE9IjAiIHgyPSIxIiB5Mj0iMSI+PHN0b3Agb2Zmc2V0PSIwJSIgc3RvcC1jb2xvcj0iIzFmMjIyOCIvPjxzdG9wIG9mZnNldD0iMTAwJSIgc3RvcC1jb2xvcj0iIzExMTIxNiIvPjwvbGluZWFyR3JhZGllbnQ+PGxpbmVhckdyYWRpZW50IGlkPSJzaGllbGQiIHgxPSIwIiB5MT0iMCIgeDI9IjEiIHkyPSIxIj48c3RvcCBvZmZzZXQ9IjAlIiBzdG9wLWNvbG9yPSIjZmY2YjZiIi8+PHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjYzkyYTJhIi8+PC9saW5lYXJHcmFkaWVudD48L2RlZnM+PHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTQiIGZpbGw9InVybCgjYmcpIi8+PHBhdGggZD0iTTMyIDhMNTIgMTZWMzFDNTIgNDQuMiA0My40IDUzLjYgMzIgNTdDMjAuNiA1My42IDEyIDQ0LjIgMTIgMzFWMTZMMzIgOFoiIGZpbGw9InVybCgjc2hpZWxkKSIvPjxjaXJjbGUgY3g9IjMyIiBjeT0iMzEiIHI9IjExIiBmaWxsPSJub25lIiBzdHJva2U9IiNmZmZmZmYiIHN0cm9rZS13aWR0aD0iNC4yIi8+PGxpbmUgeDE9IjI0LjUiIHkxPSIzOC41IiB4Mj0iMzkuNSIgeTI9IjIzLjUiIHN0cm9rZT0iI2ZmZmZmZiIgc3Ryb2tlLXdpZHRoPSI0LjIiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPjwvc3ZnPg==
 // @downloadURL  https://github.com/chouhsinyo/threads-report-block-pro/raw/main/threads-report-block-pro.user.js
@@ -22,7 +22,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '2.5.0';
+  const VERSION = '2.5.1';
   const META_STORAGE_KEY = 'trb_pro_meta_v3';
   const QUEUE_STORAGE_KEY = 'trb_pro_queue_v3';
   const DONE_BUCKET_PREFIX = 'trb_pro_done_b';
@@ -322,17 +322,19 @@
       reason: resolveReason(raw.reason).id,
       autoMatchReason: Boolean(raw.autoMatchReason),
       startedAt: Number(raw.startedAt) || 0,
+      ownerTabId: typeof raw.ownerTabId === 'string' ? raw.ownerTabId.slice(0, 64) : '',
     };
   }
 
-  // Snapshot the user's current choice (autoBlockOnly / reason / autoMatchReason) into a locked session
-  function buildAutoSession(st, now = Date.now()) {
+  // Snapshot the user's current choice (autoBlockOnly / reason / autoMatchReason / ownerTabId) into a locked session
+  function buildAutoSession(st, now = Date.now(), ownerTabId = '') {
     const src = st && typeof st === 'object' ? st : {};
     return {
       mode: src.autoBlockOnly === false ? 'report_block' : 'block',
       reason: resolveReason(src.reason).id,
       autoMatchReason: Boolean(src.autoMatchReason),
       startedAt: Number(now) || 0,
+      ownerTabId: typeof ownerTabId === 'string' ? ownerTabId.slice(0, 64) : '',
     };
   }
 
@@ -340,6 +342,20 @@
   function reconcileAutoSession(st, now = Date.now()) {
     if (!st || !st.auto || st.enabled === false) return null;
     return normalizeAutoSession(st.autoSession) || buildAutoSession(st, now);
+  }
+
+  // 自動模式只綁定開啟它的單一分頁；其他 Threads 分頁完全不自動跳頁、不搶鎖、不吃 Esc
+  function isAutoOwnedByTab(st, tabSessionId) {
+    if (!st || !st.auto || st.enabled === false) return false;
+    const session = normalizeAutoSession(st.autoSession);
+    if (!session || !session.ownerTabId) return true; // 向下相容舊版無 ownerTabId 的快照
+    return Boolean(tabSessionId) && session.ownerTabId === tabSessionId;
+  }
+
+  function isAutoOwnedByOtherTab(st, tabSessionId) {
+    if (!st || !st.auto || st.enabled === false) return false;
+    const session = normalizeAutoSession(st.autoSession);
+    return Boolean(session && session.ownerTabId && session.ownerTabId !== tabSessionId);
   }
 
   // The action auto mode performs. Reads ONLY the locked session, never the live checkboxes.
@@ -1553,6 +1569,8 @@
     normalizeAutoSession,
     buildAutoSession,
     reconcileAutoSession,
+    isAutoOwnedByTab,
+    isAutoOwnedByOtherTab,
     resolveAutoAction,
     describeAutoMode,
     installHiddenTabBoost,
@@ -1610,6 +1628,19 @@
     typeof chrome !== 'undefined' && Boolean(chrome.storage && chrome.storage.local);
 
   const TAB_ID = `tab_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+  const TAB_SESSION_KEY = 'trb_pro_tab_session_id_v1';
+  const TAB_SESSION_ID = (() => {
+    try {
+      let id = window.sessionStorage.getItem(TAB_SESSION_KEY);
+      if (!id) {
+        id = `ts_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+        window.sessionStorage.setItem(TAB_SESSION_KEY, id);
+      }
+      return id;
+    } catch {
+      return TAB_ID;
+    }
+  })();
   const ALL_READ_STORAGE_KEYS = [META_STORAGE_KEY, QUEUE_STORAGE_KEY, ...ALL_DONE_BUCKET_KEYS, STORAGE_KEY, ...LEGACY_STORAGE_KEYS];
   let storageHydrated = HAS_GM || !HAS_CHROME_STORAGE;
   let lastStorageErrToastAt = 0;
@@ -2383,7 +2414,7 @@
         typeof chrome.runtime.connect === 'function' &&
         storageHydrated &&
         state.enabled &&
-        (state.auto || busy || grabbingFans)
+        (isAutoOwnedByTab(state, TAB_SESSION_ID) || busy || grabbingFans)
     );
   }
 
@@ -3965,7 +3996,7 @@
           <button id="trb-fans-stop" class="trb-btn trb-btn-warn" style="width:100%;margin-bottom:7px;display:none">停止抓粉絲（保留已抓結果）</button>
 
           <div class="trb-row" style="margin-bottom:6px">
-            <button id="trb-b" class="trb-btn trb-btn-danger" style="flex:1.4" title="快捷鍵 B（預設模式：只封鎖，不送檢舉）">只封鎖（預設）</button>
+            <button id="trb-b" class="trb-btn trb-btn-danger" style="flex:1" title="快捷鍵 B：只封鎖，不送檢舉">只封鎖</button>
             <button id="trb-rb" class="trb-btn" style="flex:1" title="快捷鍵 R：檢舉並封鎖">檢舉＋封鎖</button>
           </div>
           <div class="trb-row" style="margin-bottom:8px">
@@ -4507,16 +4538,22 @@
         session.mode === 'report_block'
           ? `，理由：${session.autoMatchReason ? '依備註自動匹配（預設 ' : ''}${resolveReason(session.reason).shortLabel}${session.autoMatchReason ? '）' : ''}`
           : '';
-      lockedEl.textContent = `🔒 自動執行中：${describeAutoMode(session.mode)}${reasonText}。按「停止自動」後才能更改`;
+      lockedEl.textContent = isAutoOwnedByOtherTab(state, TAB_SESSION_ID)
+        ? `🔒 其他分頁正在自動執行：${describeAutoMode(session.mode)}${reasonText}（本分頁不受干擾；若要停止或改由本分頁接手，請按「停止自動」）`
+        : `🔒 自動執行中：${describeAutoMode(session.mode)}${reasonText}（僅綁定本分頁，其他分頁不干擾）。按「停止自動」後才能更改`;
       lockedEl.style.display = '';
     } else {
       lockedEl.style.display = 'none';
     }
 
-    // 自動執行期間停用手動動作鈕，避免混入與鎖定選擇不同的動作
+    // 自動執行期間停用手動動作鈕，避免混入與鎖定選擇不同的動作；按鈕高亮跟隨目前模式
     const canAct = Boolean(h) && !whitelisted && !isOwn && !busy && !grabbingFans && !state.auto;
-    panel.querySelector('#trb-rb').disabled = !canAct;
-    panel.querySelector('#trb-b').disabled = !canAct;
+    const blockBtn = panel.querySelector('#trb-b');
+    const reportBlockBtn = panel.querySelector('#trb-rb');
+    blockBtn.disabled = !canAct;
+    reportBlockBtn.disabled = !canAct;
+    blockBtn.classList.toggle('trb-btn-danger', shownMode === 'block');
+    reportBlockBtn.classList.toggle('trb-btn-danger', shownMode === 'report_block');
     panel.querySelector('#trb-skip').disabled = !h || busy || grabbingFans;
     panel.querySelector('#trb-stop-auto').style.display = state.auto ? '' : 'none';
 
@@ -4917,24 +4954,26 @@
       }
     }
     const time = new Date().toTimeString().slice(0, 8);
-    // 開啟時快照使用者選擇並鎖定到停止為止；已在執行中則沿用原快照
-    const session = on ? (state.auto && normalizeAutoSession(state.autoSession)) || buildAutoSession(state) : null;
+    // 開啟時快照使用者選擇並綁定目前分頁（TAB_SESSION_ID），直到停止為止；其他 Threads 分頁不介入
+    const existingOwnedSession =
+      state.auto && isAutoOwnedByTab(state, TAB_SESSION_ID) ? normalizeAutoSession(state.autoSession) : null;
+    const session = on ? existingOwnedSession || buildAutoSession(state, Date.now(), TAB_SESSION_ID) : null;
     const modeText = session ? `：${describeAutoMode(session.mode)}` : '';
     const logText = on
-      ? `開啟自動連續模式${modeText}（鎖定至停止，支援背景分頁）`
+      ? `開啟自動連續模式${modeText}（僅綁定本分頁並鎖定至停止）`
       : `停止自動連續模式${reasonMsg ? `（${reasonMsg}）` : ''}`;
     saveState((s) => ({
       ...s,
       auto: on,
       autoSession: session,
       consecutiveFailures: on ? 0 : s.consecutiveFailures,
-      autoLock: !on && s.autoLock?.tabId === TAB_ID ? null : s.autoLock,
+      autoLock: !on ? null : s.autoLock,
       logs: [...(s.logs || []), { time, level: on ? 'info' : 'warn', text: logText }].slice(-MAX_LOGS),
     }), { replace: true });
     syncBgKeepAlive();
     render();
     msg(
-      reasonMsg || (on ? `自動模式已開啟${modeText}（已鎖定至停止，Esc 停）` : '自動模式已停止'),
+      reasonMsg || (on ? `自動模式已開啟${modeText}（僅綁定本分頁，Esc 停）` : '自動模式已停止'),
       on ? 'info' : 'warn'
     );
   }
@@ -5014,7 +5053,7 @@
       return;
     }
     if (fromAuto) {
-      if (!state.auto) return;
+      if (!isAutoOwnedByTab(state, TAB_SESSION_ID)) return;
       withReport = resolveAutoAction(state).withReport;
     }
 
@@ -5272,7 +5311,10 @@
         msg('正在停止抓粉絲…', 'warn');
         return;
       }
-      if (state.auto) { setAuto(false, '已按 Esc 停止自動模式'); return; }
+      if (state.auto && isAutoOwnedByTab(state, TAB_SESSION_ID)) {
+        setAuto(false, '已按 Esc 停止自動模式');
+        return;
+      }
     }
 
     if (e.key === 'Enter' && pendingStepResolve) {
@@ -5374,11 +5416,12 @@
     }
 
     const h = currentHandle();
+    const autoHere = isAutoOwnedByTab(state, TAB_SESSION_ID);
 
-    // 快速閒置短路：非自動模式且主頁已處於穩定狀態、未操作且距離上次檢查未滿 2 秒且無實質狀態變化，
+    // 快速閒置短路：非自動模式（或自動模式綁定在其他分頁）且主頁已處於穩定狀態、未操作且距離上次檢查未滿 2 秒，
     // 直接跳過 DOM 掃描（捲動千篇貼文時 CPU 佔用趨近 0ms）
     const isStableIdle =
-      !state.auto &&
+      !autoHere &&
       !busy &&
       !grabbingFans &&
       !pendingJump &&
@@ -5398,7 +5441,7 @@
     }
 
     if (!h || busy || grabbingFans || skippingNotFound || pendingJump) return;
-    if (!state.auto) return;
+    if (!autoHere) return;
 
     const elapsed = now - pageEnteredAt;
 
@@ -5469,7 +5512,11 @@
       }
       if (!relevant) return;
       domDirty = true;
-      if ((state.auto || lastDetectedPageState === 'loading' || !lastDetectedPageState) && !busy && !pageReadyDebounce) {
+      if (
+        (isAutoOwnedByTab(state, TAB_SESSION_ID) || lastDetectedPageState === 'loading' || !lastDetectedPageState) &&
+        !busy &&
+        !pageReadyDebounce
+      ) {
         pageReadyDebounce = setTimeout(() => {
           pageReadyDebounce = null;
           autoTick();

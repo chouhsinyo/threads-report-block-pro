@@ -22,16 +22,16 @@
 <a id="繁體中文"></a>
 ## 繁體中文
 
-全新設計的 Threads 網頁版封鎖與檢舉輔助瀏覽器擴充功能（**最新版本：`v2.4.2`**，Manifest V3，適用 Chrome / Edge / Brave，**預設為只封鎖模式**、**支援背景分頁不中斷持續執行**、**萬筆佇列低記憶體分片儲存**，需要時亦可一鍵檢舉＋封鎖）。
+全新設計的 Threads 網頁版封鎖與檢舉輔助瀏覽器擴充功能（**最新版本：`v2.5.1`**，Manifest V3，適用 Chrome 111+ / Edge / Brave，**新安裝預設只封鎖**、**自動模式動作鎖定**、**萬筆佇列低記憶體分片儲存**，需要時亦可一鍵檢舉＋封鎖）。
 
 > 本專案基於 [davidberger1210/threads-report-block](https://github.com/davidberger1210/threads-report-block)（MIT License）全面重構並獨立維護。
 
-### 📦 最新版本下載（`v2.4.2` — 下載 ZIP 後 30 秒完成安裝）
+### 📦 最新版本下載（`v2.5.1` — 下載 ZIP 後 30 秒完成安裝）
 
 | 項目 | 下載連結 | 說明 |
 |---|---|---|
 | **Chrome / Edge / Brave 擴充功能（永遠最新）** | 👉 **[下載 threads-report-block-pro-extension.zip](https://github.com/chouhsinyo/threads-report-block-pro/releases/latest/download/threads-report-block-pro-extension.zip)** | 推薦：直接指向最新 Release ZIP |
-| **指定版本 `v2.4.2` 套件** | 👉 **[下載 threads-report-block-pro-v2.4.2.zip](https://github.com/chouhsinyo/threads-report-block-pro/releases/download/v2.4.2/threads-report-block-pro-v2.4.2.zip)** | 修正 M1 名單略過提示／中文備註與 M2 選單零全頁掃描 |
+| **指定版本 `v2.5.1` 套件** | 👉 **[下載 threads-report-block-pro-v2.5.1.zip](https://github.com/chouhsinyo/threads-report-block-pro/releases/download/v2.5.1/threads-report-block-pro-v2.5.1.zip)** | 自動模式綁定單一分頁（其他分頁零干擾）、模式按鈕動態高亮與測試穩定化 |
 | **所有歷史版本 & 審查報告** | 👉 **[GitHub Releases 發布頁面](https://github.com/chouhsinyo/threads-report-block-pro/releases)** ｜ **[審查報告與修正紀錄](./docs/CODE_REVIEW_AND_FIXES.md)** | 含完整中英文審查報告與驗證過程 |
 
 **30 秒載入步驟**：
@@ -44,22 +44,22 @@
 
 ---
 
-### 🚀 `v2.4.2` 深度審查補強與效能／記憶體升級摘要
+### 🚀 `v2.5.1` 最新更新摘要
 
-完整中英文審查報告與技術細節請見 👉 **[docs/CODE_REVIEW_AND_FIXES.md](./docs/CODE_REVIEW_AND_FIXES.md)**：
+完整中英文審查報告與歷史修正請見 👉 **[docs/CODE_REVIEW_AND_FIXES.md](./docs/CODE_REVIEW_AND_FIXES.md)**：
 
-- **名單匯入零靜默略過＋完整中文備註支援（M1）**：支援 `Spammer 洗版`、`test 洗版`、`user1, user2, user3` 等各種常見格式，同時持續攔截英文句子（`This is spam`、`Accounts to block:`）、冒號標題（`Note: ...`）與 CSV 表頭；匯入時若有任何非帳號行被略過，會明確提示「略過 N 行非帳號（若誤略過請加 `@`）」。
-- **選單等待零全頁葉節點掃描（M2）**：新增 `findMenuActionItem()` 僅掃描已開啟的 `menu`/`dialog`、`[role="menuitem"]` 或獨立 Portal 浮層，並於 `findByTexts()` 預設禁止對整個 `document`/`body` 做全頁 `span,div` 遍歷，即使在千篇貼文主頁等待選單也維持 < 0.2ms。
-- **主頁頂部偵測免疫深層 DOM 與 SVG（N1）**：雙階段掃描先查 `main` 前 80 個按鈕，再用跳過 `<svg>` 子樹的 `TreeWalker`（上限 2,500 非 SVG 節點＋高度抽樣早停）。
-- **跨分頁 32 分桶安全合併與零遺失遷移（N2 / N4 / N6 / R3）**：寫入單桶前 Read-Modify-Write 合併不互蓋、確認寫入成功後才清理舊版 `v2` key；手動瀏覽不在佇列中的停權頁絕不自動導走。
+- **自動模式只綁定單一分頁＋模式按鈕動態高亮（`v2.5.1`）**：開啟自動模式時綁定該分頁的 `sessionStorage` 分頁識別（跨跳頁保留），你在其他 Threads 分頁正常瀏覽任何主頁、白名單、自己的主頁或按 `Esc` 都完全不會干擾或誤導走；同時移除按鈕「（預設）」字樣，依所選模式動態切換「只封鎖 / 檢舉＋封鎖」紅色高亮，並修正 Node 22 測試時序穩定性。
+- **自動模式動作鎖定與背景分頁 rAF 加速（`v2.5.0`）**：開啟自動時快照當下動作、檢舉理由與備註匹配設定至 `autoSession` 並鎖定至停止為止，避免執行中誤切換；同時注入主世界 `page-shim.js` 補強背景分頁 rAF（註：若仍受瀏覽器隱藏分頁繪製節流限制，建議將 Threads 獨立拉出為單獨未最小化視窗執行）。
+- **檢舉精靈與選單偵測大幅強化（`v2.4.3`）**：修正合成 `Esc` 誤觸中止自動模式、修正「未滿最低年齡限制」說明頁標題「檢舉」覆蓋底部送出鈕、僅在點擊 `⋯` 後新掛載節點與獨立 Portal 中搜尋選單、徹底排除無標籤鈴鐺鈕誤點。
+- **名單匯入零靜默略過＋萬筆佇列低記憶體分片（`v2.4.0`–`v2.4.2`）**：支援中文備註與略過行數提示、O(1) 主頁掃描與 32 桶分片同步。
 
 ---
 
 ### 核心特色與高成功率設計（目標 90%+）
 
-1. **預設只封鎖模式＋一鍵開關＋背景分頁持續執行**
-   - **安全預設只封鎖、免逐步彈窗**：主按鈕與自動連續模式預設皆為**「只封鎖（不送檢舉）」**且**預設關閉逐步確認**，流暢操作同時避免未查證即送檢舉造成誤傷；確認違規時仍可一鍵點擊「檢舉＋封鎖」或開啟逐步高亮確認。
-   - **背景分頁不中斷**：開啟自動連續模式後可直接切去處理其他工作分頁，由 MV3 Service Worker 心跳驅動計時、跳頁與跨分頁鎖續約，搭配 `MutationObserver` 即時偵測與跨跳頁 `autoDiscardable: false` 防記憶體回收；無任務時自動斷開連線（零背景耗電）。
+1. **安全預設只封鎖＋動作鎖定＋一鍵開關**
+   - **安全預設只封鎖、免逐步彈窗**：新安裝預設為**「只封鎖（不送檢舉）」**且**預設關閉逐步確認**，流暢操作同時避免未查證即送檢舉造成誤傷；需要時可於面板切換「檢舉＋封鎖」或開啟逐步高亮確認，開啟自動模式後即鎖定選擇直到停止。
+   - **背景排程與獨立視窗建議**：由 MV3 Service Worker 心跳驅動冷卻、跳頁與跨分頁鎖續約，搭配 `MutationObserver` 即時偵測與 `autoDiscardable: false` 防記憶體回收；若希望邊做事邊跑佇列，建議將 Threads 獨立成單獨視窗（不最小化）以維持最佳成功率。
    - **主開關即時切換（跨分頁同步，免重新整理）**：點瀏覽器工具列擴充功能圖示切換總開關，或點浮動面板右上角 `⏻` 按鈕即可停用；停用後立即隱藏面板、停用快捷鍵並顯示灰色 `OFF` 徽章。
 
 2. **高成功率自動化引擎**
@@ -96,16 +96,16 @@
 <a id="english"></a>
 ## English
 
-**Threads Report & Block Pro** (**Latest: `v2.4.2`**) is a redesigned, high-reliability Manifest V3 browser extension for Threads web (`threads.com` / `threads.net`), compatible with Chrome, Edge, and Brave. **Defaults safely to Block-Only mode** (step confirmation OFF by default), **keeps running uninterrupted in background tabs**, and uses **v3 sharded low-memory storage** for 10,000+ account queues.
+**Threads Report & Block Pro** (**Latest: `v2.5.1`**) is a redesigned, high-reliability Manifest V3 browser extension for Threads web (`threads.com` / `threads.net`), compatible with Chrome 111+, Edge, and Brave. **Defaults safely to Block-Only mode** (step confirmation OFF by default), **locks your chosen action during auto runs**, and uses **v3 sharded low-memory storage** for 10,000+ account queues.
 
 > Forked & independently rewritten from [davidberger1210/threads-report-block](https://github.com/davidberger1210/threads-report-block) under the MIT License.
 
-### 📦 Latest Download (`v2.4.2` — 30-Second Unpacked ZIP Setup)
+### 📦 Latest Download (`v2.5.1` — 30-Second Unpacked ZIP Setup)
 
 | Package | Direct Download | Notes |
 |---|---|---|
 | **Chrome / Edge / Brave Extension (Always Latest)** | 👉 **[Download threads-report-block-pro-extension.zip](https://github.com/chouhsinyo/threads-report-block-pro/releases/latest/download/threads-report-block-pro-extension.zip)** | Recommended: always points to the latest release ZIP |
-| **Pinned `v2.4.2` Extension ZIP** | 👉 **[Download threads-report-block-pro-v2.4.2.zip](https://github.com/chouhsinyo/threads-report-block-pro/releases/download/v2.4.2/threads-report-block-pro-v2.4.2.zip)** | Fixes M1 (bare-handle CJK notes + skipped-line count) & M2 (zero full-doc leaf scan while awaiting menu) |
+| **Pinned `v2.5.1` Extension ZIP** | 👉 **[Download threads-report-block-pro-v2.5.1.zip](https://github.com/chouhsinyo/threads-report-block-pro/releases/download/v2.5.1/threads-report-block-pro-v2.5.1.zip)** | Single-tab auto binding (zero interference on other Threads tabs), dynamic mode highlight & Node 22 test stability |
 | **All Releases & Audit Report** | 👉 **[GitHub Releases](https://github.com/chouhsinyo/threads-report-block-pro/releases)** · **[Code Review & Fix Log](./docs/CODE_REVIEW_AND_FIXES.md)** | Full bilingual review report & verification details |
 
 **30-Second Steps**:
@@ -118,22 +118,22 @@
 
 ---
 
-### 🚀 `v2.4.2` Audit Hardening & Reliability Highlights
+### 🚀 `v2.5.1` Release Highlights
 
-See the full bilingual technical write-up and verification details in 👉 **[docs/CODE_REVIEW_AND_FIXES.md](./docs/CODE_REVIEW_AND_FIXES.md)**:
+See the full bilingual technical write-up and historical audit log in 👉 **[docs/CODE_REVIEW_AND_FIXES.md](./docs/CODE_REVIEW_AND_FIXES.md)**:
 
-- **Zero Silent Drops + Capitalized/Common-Word Handle Support (M1)**: Accepts `Spammer 洗版`, `test 洗版`, and `user1, user2, user3` while continuing to reject English sentences (`This is spam`, `Accounts to block:`), colon headings (`Note: ...`), and CSV headers; imports now explicitly report how many non-account lines were skipped (`略過 N 行`).
-- **Zero Full-Document Leaf Scans While Awaiting Menus (M2)**: Added `findMenuActionItem()` scoped strictly to active `menu`/`dialog`, `[role="menuitem"]`, or independent portal overlays, and disabled whole-document `span,div` leaf fallbacks in `findByTexts()` so waiting for a popover on a 1,000-post profile never stalls the main thread.
-- **SVG & Deep-DOM Safe Header Detection (N1)**: Two-stage scan checks the first 80 buttons/links directly before an SVG-skipping `TreeWalker` (up to 2,500 non-SVG nodes with height early stop).
-- **Conflict-Free Sharded Sync & Safe Migration (N2 / N4 / N6 / R3)**: Read-Modify-Write merging across all 32 `done` buckets, write-verified legacy key cleanup, and manual `not_found` visits never auto-redirect.
+- **Single-Tab Auto Binding & Dynamic Mode Button Highlight (`v2.5.1`)**: Auto Mode now binds to the tab where it was started (via `sessionStorage` tab ID persisted across navigations), so browsing other Threads tabs—including your own profile, whitelisted friends, queued profiles, or pressing `Esc`—never interferes or redirects; also removed the hardcoded `(Default)` button text in favor of dynamic mode highlighting and stabilized the Node 22 `MessageChannel` unit test.
+- **Auto-Mode Action Lock & Hidden-Tab rAF Boost (`v2.5.0`)**: Snapshots the chosen action, report reason, and note-matching setting into `autoSession` when Auto Mode starts and locks controls until stopped; injects MAIN-world `page-shim.js` to boost rAF in hidden tabs (for highest reliability while multitasking, keep Threads in its own unminimized window).
+- **Hardened Report Wizard & Menu Detection (`v2.4.3`)**: Stopped synthetic `Escape` from self-aborting Auto Mode, fixed report info dialogs where the header `檢舉` shadowed the bottom submit button, scoped `⋯` menu detection to newly added nodes & sibling portals, and excluded unlabeled bell icons.
+- **Zero-Drop Queue Import & 32-Bucket Low-Memory Sync (`v2.4.0`–`v2.4.2`)**: CJK note support with skipped-line notices, O(1) header scan, and conflict-free 32-bucket sharding.
 
 ---
 
 ### Key Features
 
-1. **Block-Only by Default + Background-Tab Execution + 1-Click Master Switch**
-   - **Safe Block-Only Default (Step Mode OFF)**: Both the primary action button and Auto Mode default to **Block Only (no report sent)** with step-by-step confirmation disabled for smooth operation; you can still click **Report + Block** or enable visual step confirmation anytime.
-   - **Works in Background Tabs**: Switch to other tabs freely while Auto Mode processes your queue — driven by MV3 Service Worker ticks, `MutationObserver` instant element detection, and cross-navigation `autoDiscardable: false` Memory Saver protection, disconnecting immediately when idle.
+1. **Block-Only by Default + Action Lock + 1-Click Master Switch**
+   - **Safe Block-Only Default (Step Mode OFF)**: Fresh installs default to **Block Only (no report sent)** with step-by-step confirmation disabled for smooth operation; switch to **Report + Block** or enable visual step confirmation anytime, and Auto Mode locks your chosen action until stopped.
+   - **Background Scheduling & Dedicated-Window Tip**: Driven by MV3 Service Worker ticks, `MutationObserver` detection, and cross-navigation `autoDiscardable: false` protection; for uninterrupted multitasking without Chrome hidden-tab rendering limits, run Threads in a separate unminimized window.
    - **1-Click Global Toggle**: Flip the master switch in the Extension Toolbar Popup or click the `⏻` power button in the floating dock header — syncs across all open Threads tabs immediately with zero page reload and shows a live `OFF` / `AUTO` badge.
 
 2. **90%+ Reliability Automation Engine**

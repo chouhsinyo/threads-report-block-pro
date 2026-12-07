@@ -1003,18 +1003,17 @@ function makeFakePage({ hidden = true } = {}) {
       this.listeners[type] = fn;
     },
   };
-  // Unref'd ports so the test runner can exit (a live MessagePort keeps Node's event loop alive)
-  class UnrefMessageChannel extends MessageChannel {
+  // Track created MessageChannels so we can close ports deterministically in finally
+  // (calling port.unref() inside queueMicrotask can prevent message delivery on Node 22.23+)
+  const channels = [];
+  class TrackedMessageChannel extends MessageChannel {
     constructor() {
       super();
-      queueMicrotask(() => {
-        this.port1.unref?.();
-        this.port2.unref?.();
-      });
+      channels.push(this);
     }
   }
   const win = {
-    MessageChannel: UnrefMessageChannel,
+    MessageChannel: TrackedMessageChannel,
     performance,
     requestAnimationFrame: (cb) => {
       nativeCalls.push(cb);
@@ -1022,47 +1021,64 @@ function makeFakePage({ hidden = true } = {}) {
     },
     cancelAnimationFrame: () => {},
   };
-  return { win, doc, attrs, nativeCalls };
+  const cleanup = () => {
+    for (const ch of channels) {
+      try { ch.port1.close(); } catch {}
+      try { ch.port2.close(); } catch {}
+    }
+  };
+  return { win, doc, attrs, nativeCalls, cleanup };
 }
 
-const tick = () => new Promise((r) => setTimeout(r, 40));
+async function waitUntil(pred, timeoutMs = 500) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (pred()) return true;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  return Boolean(pred());
+}
 
 test('hidden-tab boost runs rAF callbacks only while boosted and hidden, then hands back to native rAF', async () => {
-  const { win, doc, attrs, nativeCalls } = makeFakePage({ hidden: true });
-  const api = core.installHiddenTabBoost(win, doc);
-  assert.ok(api);
-  assert.equal(core.installHiddenTabBoost(win, doc), api, 'idempotent install');
+  const { win, doc, attrs, nativeCalls, cleanup } = makeFakePage({ hidden: true });
+  try {
+    const api = core.installHiddenTabBoost(win, doc);
+    assert.ok(api);
+    assert.equal(core.installHiddenTabBoost(win, doc), api, 'idempotent install');
 
-  // Not boosted: goes to native rAF (which never fires in a hidden tab)
-  win.requestAnimationFrame(() => {});
-  assert.equal(nativeCalls.length, 1);
+    // Not boosted: goes to native rAF (which never fires in a hidden tab)
+    win.requestAnimationFrame(() => {});
+    assert.equal(nativeCalls.length, 1);
 
-  // Boosted + hidden: served by the shim
-  attrs.set('data-trb-boost', String(Date.now() + 5000));
-  let ran = 0;
-  win.requestAnimationFrame((t) => {
-    assert.equal(typeof t, 'number');
-    ran += 1;
-  });
-  const cancelled = win.requestAnimationFrame(() => {
-    ran += 100;
-  });
-  win.cancelAnimationFrame(cancelled);
-  await tick();
-  assert.equal(ran, 1);
-  assert.ok(api.stats.boostedFrames >= 1);
-  assert.equal(attrs.get('data-trb-boost-frames'), '1');
+    // Boosted + hidden: served by the shim
+    attrs.set('data-trb-boost', String(Date.now() + 5000));
+    let ran = 0;
+    win.requestAnimationFrame((t) => {
+      assert.equal(typeof t, 'number');
+      ran += 1;
+    });
+    const cancelled = win.requestAnimationFrame(() => {
+      ran += 100;
+    });
+    win.cancelAnimationFrame(cancelled);
+    await waitUntil(() => ran >= 1, 500);
+    assert.equal(ran, 1);
+    assert.ok(api.stats.boostedFrames >= 1);
+    assert.equal(attrs.get('data-trb-boost-frames'), '1');
 
-  // Expired boost: pending callbacks are handed to native rAF instead of being lost
-  attrs.set('data-trb-boost', String(Date.now() - 1));
-  win.requestAnimationFrame(() => {});
-  assert.equal(nativeCalls.length, 2);
+    // Expired boost: pending callbacks are handed to native rAF instead of being lost
+    attrs.set('data-trb-boost', String(Date.now() - 1));
+    win.requestAnimationFrame(() => {});
+    assert.equal(nativeCalls.length, 2);
 
-  // Visible tab: never boosted even with a fresh attribute
-  doc.hidden = false;
-  attrs.set('data-trb-boost', String(Date.now() + 5000));
-  win.requestAnimationFrame(() => {});
-  assert.equal(nativeCalls.length, 3);
+    // Visible tab: never boosted even with a fresh attribute
+    doc.hidden = false;
+    attrs.set('data-trb-boost', String(Date.now() + 5000));
+    win.requestAnimationFrame(() => {});
+    assert.equal(nativeCalls.length, 3);
+  } finally {
+    cleanup();
+  }
 });
 
 test('extension page-shim.js is generated from installHiddenTabBoost and declared as a MAIN-world content script', () => {
@@ -1074,4 +1090,33 @@ test('extension page-shim.js is generated from installHiddenTabBoost and declare
   assert.deepEqual(mainEntry.js, ['page-shim.js']);
   assert.equal(mainEntry.run_at, 'document_start');
   assert.ok(Number(manifest.minimum_chrome_version) >= 111, 'world:MAIN needs Chrome 111+');
+});
+
+test('v2.5.1: autoSession binds to a single ownerTabId so other Threads tabs never interfere', () => {
+  const session = core.buildAutoSession({ autoBlockOnly: false, reason: 'age', autoMatchReason: false }, 1000, 'ts_tab_A');
+  assert.equal(session.ownerTabId, 'ts_tab_A');
+
+  const st = core.migrateState({ auto: true, autoBlockOnly: false, autoSession: session });
+  // Survives meta round-trip
+  const meta = core.extractMetaState(st);
+  assert.equal(meta.autoSession.ownerTabId, 'ts_tab_A');
+
+  // Owning tab runs auto; other tabs do not
+  assert.equal(core.isAutoOwnedByTab(st, 'ts_tab_A'), true);
+  assert.equal(core.isAutoOwnedByOtherTab(st, 'ts_tab_A'), false);
+  assert.equal(core.isAutoOwnedByTab(st, 'ts_tab_B'), false);
+  assert.equal(core.isAutoOwnedByOtherTab(st, 'ts_tab_B'), true);
+
+  // Legacy session without ownerTabId remains backward-compatible
+  const legacy = core.migrateState({
+    auto: true,
+    autoSession: { mode: 'block', reason: 'age', autoMatchReason: false, startedAt: 1 },
+  });
+  assert.equal(core.isAutoOwnedByTab(legacy, 'ts_tab_A'), true);
+  assert.equal(core.isAutoOwnedByOtherTab(legacy, 'ts_tab_A'), false);
+
+  // Stopped or disabled state is owned by nobody
+  const stopped = core.migrateState({ ...st, auto: false });
+  assert.equal(core.isAutoOwnedByTab(stopped, 'ts_tab_A'), false);
+  assert.equal(core.isAutoOwnedByOtherTab(stopped, 'ts_tab_B'), false);
 });
