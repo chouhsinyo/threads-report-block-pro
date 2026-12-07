@@ -4,18 +4,27 @@
 (function installHiddenTabBoost(win, doc) {
     if (!win || !doc || win.__trbHiddenTabBoost) return win && win.__trbHiddenTabBoost;
     const BOOST_ATTR = 'data-trb-boost';
+    const TICK_EVENT = 'trb-boost-tick';
     const FRAME_MS = 16;
+    const BURST_LIMIT = 3;
     const nativeRaf = typeof win.requestAnimationFrame === 'function' ? win.requestAnimationFrame.bind(win) : null;
     const nativeCaf = typeof win.cancelAnimationFrame === 'function' ? win.cancelAnimationFrame.bind(win) : null;
+    const nativeRic = typeof win.requestIdleCallback === 'function' ? win.requestIdleCallback.bind(win) : null;
+    const nativeCic = typeof win.cancelIdleCallback === 'function' ? win.cancelIdleCallback.bind(win) : null;
     const perf = win.performance && typeof win.performance.now === 'function' ? win.performance : Date;
     const nowMs = () => (perf === Date ? Date.now() : perf.now());
     const ID_BASE = 0x40000000;
+    const IDLE_ID_BASE = 0x50000000;
     let nextId = ID_BASE;
+    let nextIdleId = IDLE_ID_BASE;
     let queue = new Map(); // id -> callback
+    let idleQueue = new Map(); // id -> callback
     let flushScheduled = false;
-    let lastFlushAt = 0;
+    let delayTimer = null;
+    let windowStartAt = 0;
+    let windowBursts = 0;
     let channel = null;
-    const stats = { boostedFrames: 0, boostedCallbacks: 0 };
+    const stats = { boostedFrames: 0, boostedCallbacks: 0, boostedIdleCallbacks: 0 };
 
     const isBoostOn = () => {
       if (!doc.hidden) return false;
@@ -24,55 +33,118 @@
       return Number.isFinite(until) && until > Date.now();
     };
 
-    const handOffToNative = () => {
-      if (!queue.size) return;
-      const pending = queue;
-      queue = new Map();
-      if (!nativeRaf) return;
-      for (const cb of pending.values()) nativeRaf(cb);
+    const clearDelayTimer = () => {
+      if (delayTimer !== null) {
+        clearTimeout(delayTimer);
+        delayTimer = null;
+      }
     };
 
-    const flush = () => {
+    const handOffToNative = () => {
+      clearDelayTimer();
       flushScheduled = false;
-      if (!queue.size) return;
+      if (queue.size) {
+        const pending = queue;
+        queue = new Map();
+        if (nativeRaf) {
+          for (const cb of pending.values()) nativeRaf(cb);
+        }
+      }
+      if (idleQueue.size) {
+        const pendingIdle = idleQueue;
+        idleQueue = new Map();
+        if (nativeRic) {
+          for (const cb of pendingIdle.values()) nativeRic(cb);
+        } else {
+          for (const cb of pendingIdle.values()) {
+            setTimeout(() => cb({ didTimeout: false, timeRemaining: () => 8 }), 0);
+          }
+        }
+      }
+    };
+
+    const runBatch = (fromTick = false) => {
+      flushScheduled = false;
+      clearDelayTimer();
+      if (!queue.size && !idleQueue.size) return;
       if (!isBoostOn()) {
         handOffToNative();
         return;
       }
       const t = nowMs();
-      if (t - lastFlushAt < FRAME_MS) {
-        scheduleFlush();
+      if (fromTick || t - windowStartAt >= FRAME_MS) {
+        windowStartAt = t;
+        windowBursts = 0;
+      }
+      if (!fromTick && windowBursts >= BURST_LIMIT) {
+        const waitMs = Math.max(4, Math.ceil(FRAME_MS - (t - windowStartAt)));
+        delayTimer = setTimeout(() => runBatch(true), waitMs);
         return;
       }
-      lastFlushAt = t;
-      const batch = queue;
-      queue = new Map();
-      stats.boostedFrames += 1;
-      // Expose progress to the isolated-world content script (DOM attributes are shared across worlds)
-      if (stats.boostedFrames % 4 === 1 && doc.documentElement) {
-        doc.documentElement.setAttribute('data-trb-boost-frames', String(stats.boostedFrames));
+      windowBursts += 1;
+
+      if (queue.size) {
+        const batch = queue;
+        queue = new Map();
+        stats.boostedFrames += 1;
+        if (doc.documentElement) {
+          doc.documentElement.setAttribute('data-trb-boost-frames', String(stats.boostedFrames));
+        }
+        for (const cb of batch.values()) {
+          stats.boostedCallbacks += 1;
+          try {
+            cb(t);
+          } catch (err) {
+            setTimeout(() => {
+              throw err;
+            }, 0);
+          }
+        }
       }
-      for (const cb of batch.values()) {
-        stats.boostedCallbacks += 1;
-        try {
-          cb(t);
-        } catch (err) {
-          setTimeout(() => {
-            throw err;
-          }, 0);
+
+      if (idleQueue.size) {
+        const idleBatch = idleQueue;
+        idleQueue = new Map();
+        const deadlineStart = nowMs();
+        const deadline = {
+          didTimeout: false,
+          timeRemaining: () => Math.max(0, 12 - (nowMs() - deadlineStart)),
+        };
+        for (const cb of idleBatch.values()) {
+          stats.boostedIdleCallbacks += 1;
+          try {
+            cb(deadline);
+          } catch (err) {
+            setTimeout(() => {
+              throw err;
+            }, 0);
+          }
+        }
+        if (doc.documentElement) {
+          doc.documentElement.setAttribute('data-trb-boost-idle', String(stats.boostedIdleCallbacks));
         }
       }
     };
 
     const scheduleFlush = () => {
-      if (flushScheduled) return;
+      if (flushScheduled || delayTimer !== null) return;
+      const t = nowMs();
+      if (t - windowStartAt >= FRAME_MS) {
+        windowStartAt = t;
+        windowBursts = 0;
+      }
+      if (windowBursts >= BURST_LIMIT) {
+        const waitMs = Math.max(4, Math.ceil(FRAME_MS - (t - windowStartAt)));
+        delayTimer = setTimeout(() => runBatch(true), waitMs);
+        return;
+      }
       flushScheduled = true;
       if (!channel && typeof win.MessageChannel === 'function') {
         channel = new win.MessageChannel();
-        channel.port1.onmessage = flush;
+        channel.port1.onmessage = () => runBatch(false);
       }
       if (channel) channel.port2.postMessage(0);
-      else setTimeout(flush, 0);
+      else setTimeout(() => runBatch(false), 0);
     };
 
     const raf = function requestAnimationFrame(cb) {
@@ -85,16 +157,38 @@
       return nextId;
     };
     const caf = function cancelAnimationFrame(id) {
-      if (typeof id === 'number' && id > ID_BASE && queue.has(id)) {
+      if (typeof id === 'number' && id > ID_BASE && id < IDLE_ID_BASE && queue.has(id)) {
         queue.delete(id);
         return;
       }
       if (nativeCaf) nativeCaf(id);
     };
+    const ric = function requestIdleCallback(cb, opts) {
+      if (typeof cb !== 'function' || !isBoostOn()) {
+        return nativeRic
+          ? nativeRic(cb, opts)
+          : setTimeout(() => cb({ didTimeout: false, timeRemaining: () => 8 }), 1);
+      }
+      nextIdleId += 1;
+      idleQueue.set(nextIdleId, cb);
+      scheduleFlush();
+      return nextIdleId;
+    };
+    const cic = function cancelIdleCallback(id) {
+      if (typeof id === 'number' && id > IDLE_ID_BASE && idleQueue.has(id)) {
+        idleQueue.delete(id);
+        return;
+      }
+      if (nativeCic) nativeCic(id);
+    };
 
     win.requestAnimationFrame = raf;
     win.cancelAnimationFrame = caf;
-    const api = { isBoostOn, stats, flush, BOOST_ATTR };
+    if (nativeRic) {
+      win.requestIdleCallback = ric;
+      win.cancelIdleCallback = cic;
+    }
+    const api = { isBoostOn, stats, flush: () => runBatch(true), BOOST_ATTR, TICK_EVENT };
     // Install marker readable from the isolated content-script world (proves the MAIN-world shim is live)
     try {
       if (doc.documentElement) doc.documentElement.setAttribute('data-trb-shim', '1');
@@ -104,10 +198,13 @@
     } catch {
       win.__trbHiddenTabBoost = api;
     }
-    // Return to native rAF as soon as the tab is visible again
+    // Return to native rAF/rIC as soon as the tab is visible again; wake pending queue on TRB_TICK
     if (typeof doc.addEventListener === 'function') {
       doc.addEventListener('visibilitychange', () => {
         if (!doc.hidden) handOffToNative();
+      });
+      doc.addEventListener(TICK_EVENT, () => {
+        if (queue.size || idleQueue.size) runBatch(true);
       });
     }
     return api;

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Threads 檢舉＋封鎖小幫手 Pro
 // @namespace    chouhsinyo/threads-report-block-pro
-// @version      2.5.3
+// @version      2.5.4
 // @description  全新設計的 Threads 網頁版封鎖＋檢舉工作台（預設為只封鎖模式，支援背景分頁持續執行）：一鍵開關啟用/停用、Shadow DOM 隔離介面、信心分數選單定位、狀態機檢舉引擎、MutationObserver 即時偵測與分片低記憶體儲存、自動重試與封鎖驗證、白名單與本人帳號保護、風控熔斷與多語系支援。
 // @icon         data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0Ij48ZGVmcz48bGluZWFyR3JhZGllbnQgaWQ9ImJnIiB4MT0iMCIgeTE9IjAiIHgyPSIxIiB5Mj0iMSI+PHN0b3Agb2Zmc2V0PSIwJSIgc3RvcC1jb2xvcj0iIzFmMjIyOCIvPjxzdG9wIG9mZnNldD0iMTAwJSIgc3RvcC1jb2xvcj0iIzExMTIxNiIvPjwvbGluZWFyR3JhZGllbnQ+PGxpbmVhckdyYWRpZW50IGlkPSJzaGllbGQiIHgxPSIwIiB5MT0iMCIgeDI9IjEiIHkyPSIxIj48c3RvcCBvZmZzZXQ9IjAlIiBzdG9wLWNvbG9yPSIjZmY2YjZiIi8+PHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjYzkyYTJhIi8+PC9saW5lYXJHcmFkaWVudD48L2RlZnM+PHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTQiIGZpbGw9InVybCgjYmcpIi8+PHBhdGggZD0iTTMyIDhMNTIgMTZWMzFDNTIgNDQuMiA0My40IDUzLjYgMzIgNTdDMjAuNiA1My42IDEyIDQ0LjIgMTIgMzFWMTZMMzIgOFoiIGZpbGw9InVybCgjc2hpZWxkKSIvPjxjaXJjbGUgY3g9IjMyIiBjeT0iMzEiIHI9IjExIiBmaWxsPSJub25lIiBzdHJva2U9IiNmZmZmZmYiIHN0cm9rZS13aWR0aD0iNC4yIi8+PGxpbmUgeDE9IjI0LjUiIHkxPSIzOC41IiB4Mj0iMzkuNSIgeTI9IjIzLjUiIHN0cm9rZT0iI2ZmZmZmZiIgc3Ryb2tlLXdpZHRoPSI0LjIiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPjwvc3ZnPg==
 // @downloadURL  https://github.com/chouhsinyo/threads-report-block-pro/raw/main/threads-report-block-pro.user.js
@@ -22,7 +22,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '2.5.3';
+  const VERSION = '2.5.4';
   const META_STORAGE_KEY = 'trb_pro_meta_v3';
   const QUEUE_STORAGE_KEY = 'trb_pro_queue_v3';
   const DONE_BUCKET_PREFIX = 'trb_pro_done_b';
@@ -377,25 +377,37 @@
 
   // =========================================================================
   // 背景分頁加速器（在「頁面主世界」執行）：Chrome 對隱藏分頁停止 requestAnimationFrame，
-  // Threads 的 ⋯ 浮層選單依賴 rAF 掛載／定位，導致背景分頁「點了 ⋯ 但無選單」。
-  // 僅在內容腳本設定 data-trb-boost（到期時間戳）且分頁隱藏時，將 rAF 改由 MessageChannel 以約 16ms 節奏執行；
-  // 到期或分頁回到前景即自動停用，並把未執行的回呼交還原生 rAF。此函式需以 toString() 注入主世界，不可引用外部變數。
+  // Threads 的 ⋯ 浮層選單與延遲元件依賴 rAF / requestIdleCallback 掛載與定位，背景分頁容易卡住。
+  // 僅在內容腳本設定 data-trb-boost（到期時間戳）且分頁隱藏時啟用：
+  // 1. 每個 16ms 視窗最多以 MessageChannel 跑 3 個快速波次，超過改用 setTimeout 讓出 CPU（杜絕 100% CPU 忙等耗盡背景配額）；
+  // 2. 監聽內容腳本轉發自 MV3 Service Worker 的 trb-boost-tick 事件，即使 setTimeout 被節流至 60 秒，最慢 400ms 仍必喚醒；
+  // 3. 同步加速 requestIdleCallback，避免 Meta Comet 懶載入選單模組在背景卡死。
+  // 此函式需以 toString() 注入主世界，不可引用外部變數。
   // =========================================================================
   function installHiddenTabBoost(win, doc) {
     if (!win || !doc || win.__trbHiddenTabBoost) return win && win.__trbHiddenTabBoost;
     const BOOST_ATTR = 'data-trb-boost';
+    const TICK_EVENT = 'trb-boost-tick';
     const FRAME_MS = 16;
+    const BURST_LIMIT = 3;
     const nativeRaf = typeof win.requestAnimationFrame === 'function' ? win.requestAnimationFrame.bind(win) : null;
     const nativeCaf = typeof win.cancelAnimationFrame === 'function' ? win.cancelAnimationFrame.bind(win) : null;
+    const nativeRic = typeof win.requestIdleCallback === 'function' ? win.requestIdleCallback.bind(win) : null;
+    const nativeCic = typeof win.cancelIdleCallback === 'function' ? win.cancelIdleCallback.bind(win) : null;
     const perf = win.performance && typeof win.performance.now === 'function' ? win.performance : Date;
     const nowMs = () => (perf === Date ? Date.now() : perf.now());
     const ID_BASE = 0x40000000;
+    const IDLE_ID_BASE = 0x50000000;
     let nextId = ID_BASE;
+    let nextIdleId = IDLE_ID_BASE;
     let queue = new Map(); // id -> callback
+    let idleQueue = new Map(); // id -> callback
     let flushScheduled = false;
-    let lastFlushAt = 0;
+    let delayTimer = null;
+    let windowStartAt = 0;
+    let windowBursts = 0;
     let channel = null;
-    const stats = { boostedFrames: 0, boostedCallbacks: 0 };
+    const stats = { boostedFrames: 0, boostedCallbacks: 0, boostedIdleCallbacks: 0 };
 
     const isBoostOn = () => {
       if (!doc.hidden) return false;
@@ -404,55 +416,118 @@
       return Number.isFinite(until) && until > Date.now();
     };
 
-    const handOffToNative = () => {
-      if (!queue.size) return;
-      const pending = queue;
-      queue = new Map();
-      if (!nativeRaf) return;
-      for (const cb of pending.values()) nativeRaf(cb);
+    const clearDelayTimer = () => {
+      if (delayTimer !== null) {
+        clearTimeout(delayTimer);
+        delayTimer = null;
+      }
     };
 
-    const flush = () => {
+    const handOffToNative = () => {
+      clearDelayTimer();
       flushScheduled = false;
-      if (!queue.size) return;
+      if (queue.size) {
+        const pending = queue;
+        queue = new Map();
+        if (nativeRaf) {
+          for (const cb of pending.values()) nativeRaf(cb);
+        }
+      }
+      if (idleQueue.size) {
+        const pendingIdle = idleQueue;
+        idleQueue = new Map();
+        if (nativeRic) {
+          for (const cb of pendingIdle.values()) nativeRic(cb);
+        } else {
+          for (const cb of pendingIdle.values()) {
+            setTimeout(() => cb({ didTimeout: false, timeRemaining: () => 8 }), 0);
+          }
+        }
+      }
+    };
+
+    const runBatch = (fromTick = false) => {
+      flushScheduled = false;
+      clearDelayTimer();
+      if (!queue.size && !idleQueue.size) return;
       if (!isBoostOn()) {
         handOffToNative();
         return;
       }
       const t = nowMs();
-      if (t - lastFlushAt < FRAME_MS) {
-        scheduleFlush();
+      if (fromTick || t - windowStartAt >= FRAME_MS) {
+        windowStartAt = t;
+        windowBursts = 0;
+      }
+      if (!fromTick && windowBursts >= BURST_LIMIT) {
+        const waitMs = Math.max(4, Math.ceil(FRAME_MS - (t - windowStartAt)));
+        delayTimer = setTimeout(() => runBatch(true), waitMs);
         return;
       }
-      lastFlushAt = t;
-      const batch = queue;
-      queue = new Map();
-      stats.boostedFrames += 1;
-      // Expose progress to the isolated-world content script (DOM attributes are shared across worlds)
-      if (stats.boostedFrames % 4 === 1 && doc.documentElement) {
-        doc.documentElement.setAttribute('data-trb-boost-frames', String(stats.boostedFrames));
+      windowBursts += 1;
+
+      if (queue.size) {
+        const batch = queue;
+        queue = new Map();
+        stats.boostedFrames += 1;
+        if (doc.documentElement) {
+          doc.documentElement.setAttribute('data-trb-boost-frames', String(stats.boostedFrames));
+        }
+        for (const cb of batch.values()) {
+          stats.boostedCallbacks += 1;
+          try {
+            cb(t);
+          } catch (err) {
+            setTimeout(() => {
+              throw err;
+            }, 0);
+          }
+        }
       }
-      for (const cb of batch.values()) {
-        stats.boostedCallbacks += 1;
-        try {
-          cb(t);
-        } catch (err) {
-          setTimeout(() => {
-            throw err;
-          }, 0);
+
+      if (idleQueue.size) {
+        const idleBatch = idleQueue;
+        idleQueue = new Map();
+        const deadlineStart = nowMs();
+        const deadline = {
+          didTimeout: false,
+          timeRemaining: () => Math.max(0, 12 - (nowMs() - deadlineStart)),
+        };
+        for (const cb of idleBatch.values()) {
+          stats.boostedIdleCallbacks += 1;
+          try {
+            cb(deadline);
+          } catch (err) {
+            setTimeout(() => {
+              throw err;
+            }, 0);
+          }
+        }
+        if (doc.documentElement) {
+          doc.documentElement.setAttribute('data-trb-boost-idle', String(stats.boostedIdleCallbacks));
         }
       }
     };
 
     const scheduleFlush = () => {
-      if (flushScheduled) return;
+      if (flushScheduled || delayTimer !== null) return;
+      const t = nowMs();
+      if (t - windowStartAt >= FRAME_MS) {
+        windowStartAt = t;
+        windowBursts = 0;
+      }
+      if (windowBursts >= BURST_LIMIT) {
+        const waitMs = Math.max(4, Math.ceil(FRAME_MS - (t - windowStartAt)));
+        delayTimer = setTimeout(() => runBatch(true), waitMs);
+        return;
+      }
       flushScheduled = true;
       if (!channel && typeof win.MessageChannel === 'function') {
         channel = new win.MessageChannel();
-        channel.port1.onmessage = flush;
+        channel.port1.onmessage = () => runBatch(false);
       }
       if (channel) channel.port2.postMessage(0);
-      else setTimeout(flush, 0);
+      else setTimeout(() => runBatch(false), 0);
     };
 
     const raf = function requestAnimationFrame(cb) {
@@ -465,16 +540,38 @@
       return nextId;
     };
     const caf = function cancelAnimationFrame(id) {
-      if (typeof id === 'number' && id > ID_BASE && queue.has(id)) {
+      if (typeof id === 'number' && id > ID_BASE && id < IDLE_ID_BASE && queue.has(id)) {
         queue.delete(id);
         return;
       }
       if (nativeCaf) nativeCaf(id);
     };
+    const ric = function requestIdleCallback(cb, opts) {
+      if (typeof cb !== 'function' || !isBoostOn()) {
+        return nativeRic
+          ? nativeRic(cb, opts)
+          : setTimeout(() => cb({ didTimeout: false, timeRemaining: () => 8 }), 1);
+      }
+      nextIdleId += 1;
+      idleQueue.set(nextIdleId, cb);
+      scheduleFlush();
+      return nextIdleId;
+    };
+    const cic = function cancelIdleCallback(id) {
+      if (typeof id === 'number' && id > IDLE_ID_BASE && idleQueue.has(id)) {
+        idleQueue.delete(id);
+        return;
+      }
+      if (nativeCic) nativeCic(id);
+    };
 
     win.requestAnimationFrame = raf;
     win.cancelAnimationFrame = caf;
-    const api = { isBoostOn, stats, flush, BOOST_ATTR };
+    if (nativeRic) {
+      win.requestIdleCallback = ric;
+      win.cancelIdleCallback = cic;
+    }
+    const api = { isBoostOn, stats, flush: () => runBatch(true), BOOST_ATTR, TICK_EVENT };
     // Install marker readable from the isolated content-script world (proves the MAIN-world shim is live)
     try {
       if (doc.documentElement) doc.documentElement.setAttribute('data-trb-shim', '1');
@@ -484,10 +581,13 @@
     } catch {
       win.__trbHiddenTabBoost = api;
     }
-    // Return to native rAF as soon as the tab is visible again
+    // Return to native rAF/rIC as soon as the tab is visible again; wake pending queue on TRB_TICK
     if (typeof doc.addEventListener === 'function') {
       doc.addEventListener('visibilitychange', () => {
         if (!doc.hidden) handOffToNative();
+      });
+      doc.addEventListener(TICK_EVENT, () => {
+        if (queue.size || idleQueue.size) runBatch(true);
       });
     }
     return api;
@@ -507,6 +607,44 @@
     if (outside.length >= outsideCap) return 'full';
     outside.push(node);
     return 'outside';
+  }
+
+  // 規劃 ⋯ 候選按鈕的觸發步驟：
+  // 1. 對首位高分表頭候選（或唯一候選），先嘗試原生 click；若完全沒開出浮層，改在同一顆按鈕上升級為
+  //    synthetic（hover 預熱 + 完整 pointer/mouse + click）與 keyboard（focus + Enter），避免誤點下方貼文的 ⋯。
+  // 2. 若仍有其他候選，僅在表頭候選全數無效後作為備援嘗試。
+  function buildMenuTriggerPlan(candidates, { isHidden = false } = {}) {
+    const list = Array.isArray(candidates) ? candidates.slice(0, 3) : [];
+    if (!list.length) return [];
+    const plan = [];
+    const primary = list[0];
+    plan.push({
+      candidateIdx: 0,
+      triggerMode: 'click',
+      waitMs: isHidden ? 3200 : 2000,
+    });
+    plan.push({
+      candidateIdx: 0,
+      triggerMode: 'synthetic',
+      waitMs: isHidden ? 3600 : 2200,
+      onlyWhenNoPortal: true,
+    });
+    plan.push({
+      candidateIdx: 0,
+      triggerMode: 'keyboard',
+      waitMs: isHidden ? 2400 : 1600,
+      onlyWhenNoPortal: true,
+    });
+    // 若第 1 顆已是高分粉絲同行表頭按鈕（>=100），其餘候選多半是貼文列 ⋯，只保留第 2 顆做最後備援
+    const backupLimit = primary && Number(primary.score) >= 100 ? Math.min(2, list.length) : list.length;
+    for (let idx = 1; idx < backupLimit; idx += 1) {
+      plan.push({
+        candidateIdx: idx,
+        triggerMode: 'synthetic',
+        waitMs: isHidden ? 2600 : 1800,
+      });
+    }
+    return plan;
   }
 
   // 候選選單按鈕評分函式（純邏輯，方便測試）：防止誤點 IG / 鈴鐺 / 分享 / 切換鈕
@@ -1682,6 +1820,7 @@
       shimInstalled: Boolean(raw.shimInstalled),
       boostAttrActive: Boolean(raw.boostAttrActive),
       frames: Number.isFinite(Number(raw.frames)) ? Math.max(0, Math.round(Number(raw.frames))) : 0,
+      idleCallbacks: Number.isFinite(Number(raw.idleCallbacks)) ? Math.max(0, Math.round(Number(raw.idleCallbacks))) : 0,
       bgKeepAlive: bgRaw
         ? {
             connected: Boolean(bgRaw.connected),
@@ -1813,6 +1952,7 @@
         shimInstalled: Boolean(ctx.hiddenBoost?.shimInstalled),
         boostAttrActive: Boolean(ctx.hiddenBoost?.boostAttrActive),
         frames: Number(ctx.hiddenBoost?.frames) || 0,
+        idleCallbacks: Number(ctx.hiddenBoost?.idleCallbacks) || 0,
       },
       domSnapshot: {
         menuCandidates: Array.isArray(ctx.domSnapshot?.menuCandidates)
@@ -1894,6 +2034,7 @@
     inferReasonFromNote,
     scoreMenuCandidate,
     classifyAddedMenuNode,
+    buildMenuTriggerPlan,
     normalizeAutoSession,
     buildAutoSession,
     reconcileAutoSession,
@@ -2779,6 +2920,7 @@
   }
 
   function syncBgKeepAlive() {
+    if (typeof syncHiddenTabBoost === 'function') syncHiddenTabBoost();
     if (!shouldMaintainBgKeepAlive()) {
       disconnectBgKeepAlive();
       return;
@@ -2802,6 +2944,7 @@
             port.postMessage({ type: 'TRB_KEEPALIVE_PING' });
           } catch {}
         }
+        if (typeof pulseHiddenTabBoost === 'function') pulseHiddenTabBoost(now);
         flushPendingTimers(now);
         if (typeof autoTick === 'function') autoTick();
       });
@@ -2848,24 +2991,47 @@
     return rect.width > 0 && rect.height > 0;
   }
 
-  // 預設使用原生 click（避免 Meta Popover 被雙觸發關閉），重試卡住時才補發合成 Pointer/Mouse 事件
-  function smartClick(el, { synthetic = false } = {}) {
+  // 預設使用原生 click（避免 Meta Popover 被雙觸發關閉）；
+  // 卡住無浮層時可升級為 synthetic（hover 預熱 + 完整 Pointer/Mouse/Focus + click）或 keyboard（focus + Enter）
+  function smartClick(el, { synthetic = false, keyboard = false } = {}) {
     checkAborted();
     if (!el || !el.isConnected) return false;
     try {
       el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     } catch {}
     checkAborted();
+    if (keyboard) {
+      try {
+        if (typeof el.focus === 'function') el.focus({ preventScroll: true });
+      } catch {
+        try { el.focus(); } catch {}
+      }
+      try {
+        const keyOpts = { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true };
+        el.dispatchEvent(new KeyboardEvent('keydown', keyOpts));
+        el.dispatchEvent(new KeyboardEvent('keyup', keyOpts));
+      } catch {}
+      return true;
+    }
     if (synthetic) {
       const rect = el.getBoundingClientRect();
       const cx = rect.left + rect.width / 2;
       const cy = rect.top + rect.height / 2;
       const opts = { bubbles: true, cancelable: true, view: window, clientX: cx, clientY: cy, button: 0 };
+      const pOpts = { ...opts, pointerId: 1, pointerType: 'mouse', isPrimary: true };
       try {
-        el.dispatchEvent(new PointerEvent('pointerdown', { ...opts, pointerId: 1, pointerType: 'mouse' }));
-        el.dispatchEvent(new MouseEvent('mousedown', opts));
-        el.dispatchEvent(new PointerEvent('pointerup', { ...opts, pointerId: 1, pointerType: 'mouse' }));
-        el.dispatchEvent(new MouseEvent('mouseup', opts));
+        // 預熱 Meta CometEntryPointPopoverTrigger（許多懶載入選單會在 pointerover/mouseenter 開始預載）
+        el.dispatchEvent(new PointerEvent('pointerover', pOpts));
+        el.dispatchEvent(new PointerEvent('pointerenter', { ...pOpts, bubbles: false }));
+        el.dispatchEvent(new MouseEvent('mouseover', opts));
+        el.dispatchEvent(new MouseEvent('mouseenter', { ...opts, bubbles: false }));
+        el.dispatchEvent(new PointerEvent('pointerdown', { ...pOpts, buttons: 1 }));
+        el.dispatchEvent(new MouseEvent('mousedown', { ...opts, buttons: 1 }));
+        try {
+          if (typeof el.focus === 'function') el.focus({ preventScroll: true });
+        } catch {}
+        el.dispatchEvent(new PointerEvent('pointerup', { ...pOpts, buttons: 0 }));
+        el.dispatchEvent(new MouseEvent('mouseup', { ...opts, buttons: 0 }));
       } catch {}
     }
     el.click();
@@ -3648,32 +3814,56 @@
   }
 
   // Wait until the subtree stops mutating (quietMs without mutations), capped at maxMs.
-  // Profile header re-renders while the feed loads; picking candidates mid-render yields detached nodes.
-  function waitForDomQuiet(root, quietMs = 300, maxMs = 2500) {
+  // 接入 pendingTimers 讓 MV3 Service Worker 心跳在背景分頁也能準時喚醒，避免原生 setTimeout 被節流多卡數秒。
+  function waitForDomQuiet(root, quietMs = 300, maxMs = 1800) {
     return new Promise((resolve) => {
       if (!root || typeof MutationObserver !== 'function') { resolve(false); return; }
       let quietTimer = null;
+      let quietEntry = null;
+      let capTimer = null;
+      let capEntry = null;
       let done = false;
+      const clearQuiet = () => {
+        if (quietTimer !== null) {
+          clearTimeout(quietTimer);
+          quietTimer = null;
+        }
+        if (quietEntry) {
+          pendingTimers.delete(quietEntry);
+          quietEntry = null;
+        }
+      };
       const finish = (quiet) => {
         if (done) return;
         done = true;
-        clearTimeout(quietTimer);
-        clearTimeout(capTimer);
+        clearQuiet();
+        if (capTimer !== null) {
+          clearTimeout(capTimer);
+          capTimer = null;
+        }
+        if (capEntry) {
+          pendingTimers.delete(capEntry);
+          capEntry = null;
+        }
         mo.disconnect();
         resolve(quiet);
       };
       const arm = () => {
-        clearTimeout(quietTimer);
+        clearQuiet();
+        quietEntry = { deadline: Date.now() + quietMs, finish: () => finish(true) };
+        pendingTimers.add(quietEntry);
         quietTimer = setTimeout(() => finish(true), quietMs);
       };
       const mo = new MutationObserver(arm);
-      const capTimer = setTimeout(() => finish(false), maxMs);
+      capEntry = { deadline: Date.now() + maxMs, finish: () => finish(false) };
+      pendingTimers.add(capEntry);
+      capTimer = setTimeout(() => finish(false), maxMs);
       mo.observe(root, { childList: true, subtree: true });
       arm();
     });
   }
 
-  async function openProfileMenu() {
+  async function openProfileMenu({ requiredAction = 'any' } = {}) {
     setStage(1);
     if (window.scrollY > 100) {
       window.scrollTo({ top: 0, behavior: 'instant' });
@@ -3689,16 +3879,39 @@
       throw new Error('找不到頭像旁的 ⋯ 按鈕（請確認在個人主頁頂部）');
     }
 
+    const matchTargetMenuAction = (roots) => {
+      if (requiredAction === 'report') {
+        return findMenuActionItemWithRoot(getReportMenuMatchers(), { addedRoots: roots });
+      }
+      if (requiredAction === 'block') {
+        return findMenuActionItemWithRoot(getBlockActionMatchers(), { addedRoots: roots });
+      }
+      return (
+        findMenuActionItemWithRoot(getReportMenuMatchers(), { addedRoots: roots }) ||
+        findMenuActionItemWithRoot(getBlockActionMatchers(), { addedRoots: roots })
+      );
+    };
+
     const main = getMainRoot();
+    const plan = buildMenuTriggerPlan(candidates, { isHidden: document.hidden });
+    const portalSeenByCandidate = new Map();
     let lastMenuSummary = '';
     const attempts = [];
-    for (let attemptIdx = 0; attemptIdx < Math.min(3, candidates.length); attemptIdx += 1) {
-      let { el, strategy } = candidates[attemptIdx];
+
+    for (let stepIdx = 0; stepIdx < plan.length; stepIdx += 1) {
+      const step = plan[stepIdx];
+      if (step.onlyWhenNoPortal && portalSeenByCandidate.get(step.candidateIdx)) {
+        continue;
+      }
+      let cand = candidates[step.candidateIdx];
+      if (!cand) continue;
+      let { el, strategy } = cand;
       // 主頁表頭可能在貼文串載入時被 React 重新渲染：舊節點已脫離 DOM 時重新取得同順位候選，避免「點了空氣」
       if (!el.isConnected) {
         const fresh = collectProfileMenuCandidates();
-        if (fresh[attemptIdx]) ({ el, strategy } = fresh[attemptIdx]);
+        if (fresh[step.candidateIdx]) ({ el, strategy } = fresh[step.candidateIdx]);
       }
+
       const outsideRoots = [];
       const insideRoots = [];
       const buckets = { outside: outsideRoots, inside: insideRoots };
@@ -3721,30 +3934,48 @@
         clickObserver.observe(document.body, { childList: true, subtree: true });
       }
       // Menus are portals outside <main>: search those first; in-main additions (lazy-loaded posts) last
-      const addedRoots = { get length() { return outsideRoots.length + insideRoots.length; } };
       const orderedRoots = () => [...insideRoots, ...outsideRoots]; // searched from the end -> outside first
 
       const hiddenAtClick = document.hidden;
+      const expBefore = el.isConnected ? el.getAttribute('aria-expanded') : null;
       let clicked = false;
       let found = null;
       try {
-        clicked = smartClick(el);
+        if (step.triggerMode === 'keyboard') {
+          clicked = smartClick(el, { keyboard: true });
+        } else if (step.triggerMode === 'synthetic') {
+          clicked = smartClick(el, { synthetic: true });
+        } else {
+          clicked = smartClick(el);
+        }
+        if (clicked && document.hidden) {
+          pulseHiddenTabBoost();
+        }
         found = !clicked ? null : await waitFor(() => {
           const roots = orderedRoots();
-          return (
-            findMenuActionItemWithRoot(getReportMenuMatchers(), { addedRoots: roots }) ||
-            findMenuActionItemWithRoot(getBlockActionMatchers(), { addedRoots: roots })
-          );
-        }, document.hidden ? 6000 : 2400);
+          return matchTargetMenuAction(roots);
+        }, step.waitMs);
       } finally {
         if (clickObserver) clickObserver.disconnect();
       }
 
+      const expAfter = el.isConnected ? el.getAttribute('aria-expanded') : null;
+      const expNote =
+        expBefore !== expAfter
+          ? `·exp:${expBefore ?? 'null'}->${expAfter ?? 'null'}`
+          : expAfter !== null
+            ? `·exp:${expAfter}`
+            : '';
+
+      if (outsideRoots.length > 0) {
+        portalSeenByCandidate.set(step.candidateIdx, true);
+      }
+
       attempts.push(
-        `${strategy || '?'}${clicked ? '' : '·節點已失效'}${hiddenAtClick ? '·背景' : '·前景'}` +
-          `·浮層${outsideRoots.length}/貼文${insideRoots.length}`
+        `${strategy || '?'}·${step.triggerMode}${clicked ? '' : '·節點已失效'}${hiddenAtClick ? '·背景' : '·前景'}` +
+          `·浮層${outsideRoots.length}/貼文${insideRoots.length}${expNote}`
       );
-      lastMenuAttempts = attempts.slice();
+      lastMenuAttempts = attempts.slice(-5);
       if (found) return { alreadyBlocked: false, strategy, menuRoot: found.root };
 
       const menuItems = [...document.querySelectorAll('[role="menuitem"]')]
@@ -3763,16 +3994,21 @@
           .join('、');
       }
 
-      await dismissOverlays({ force: true });
-      await sleep(250);
+      if (outsideRoots.length > 0 || menuItems.length > 0 || getTopMenu() || getTopDialog()) {
+        await dismissOverlays({ force: true });
+        await sleep(220);
+      } else {
+        await sleep(160);
+      }
     }
 
     const anyHidden = attempts.some((a) => a.includes('·背景')) || document.hidden;
     const bgHint = anyHidden
-      ? `；背景分頁，shim=${isPageShimInstalled() ? '已安裝' : '未安裝'}，加速影格 ${readHiddenBoostFrames()}`
+      ? `；背景分頁，shim=${isPageShimInstalled() ? '已安裝' : '未安裝'}，加速影格 ${readHiddenBoostFrames()}/idle ${readHiddenBoostIdle()}`
       : '';
+    const actionLabel = requiredAction === 'block' ? '封鎖選單' : requiredAction === 'report' ? '檢舉選單' : '檢舉/封鎖選單';
     throw new Error(
-      `點了 ⋯ 但沒出現檢舉/封鎖選單（最後看到：${lastMenuSummary || '無浮層選單'}${bgHint}；嘗試：${attempts.join('｜')}）`
+      `點了 ⋯ 但沒出現${actionLabel}（最後看到：${lastMenuSummary || '無浮層選單'}${bgHint}；嘗試：${attempts.join('｜')}）`
     );
   }
 
@@ -3855,7 +4091,7 @@
 
   async function doReportWizard(reasonId, { allowBlockShortcut = false } = {}) {
     const reason = resolveReason(reasonId);
-    const openRes = await openProfileMenu();
+    const openRes = await openProfileMenu({ requiredAction: 'report' });
     if (openRes.alreadyBlocked) return { alreadyBlocked: true, blockedViaShortcut: false };
     setStage(2);
 
@@ -3978,7 +4214,10 @@
     if (isAlreadyBlockedPage()) return { status: 'blocked', text: '已經封鎖過' };
 
     await dismissOverlays();
-    const openRes = await openProfileMenu();
+    if (getTopDialog()) {
+      await waitFor(() => !getTopDialog(), 1500);
+    }
+    const openRes = await openProfileMenu({ requiredAction: 'block' });
     if (openRes.alreadyBlocked) return { status: 'blocked', text: '已經封鎖過' };
     setStage(3);
 
@@ -4639,6 +4878,12 @@
   }
   const hiddenBoostInstallMode = installPageWorldBoost();
 
+  const HIDDEN_BOOST_TICK_EVENT = 'trb-boost-tick';
+
+  function shouldMaintainHiddenBoost() {
+    return Boolean(storageHydrated && state.enabled && (isAutoOwnedByTab(state, TAB_SESSION_ID) || busy));
+  }
+
   function setHiddenTabBoost(on) {
     const root = document.documentElement;
     if (!root) return;
@@ -4655,8 +4900,32 @@
     hiddenBoostTimer = setInterval(renew, 5000);
   }
 
+  function syncHiddenTabBoost() {
+    setHiddenTabBoost(shouldMaintainHiddenBoost());
+  }
+
+  function pulseHiddenTabBoost(now = Date.now()) {
+    if (!shouldMaintainHiddenBoost()) {
+      setHiddenTabBoost(false);
+      return;
+    }
+    const root = document.documentElement;
+    if (root) {
+      root.setAttribute(HIDDEN_BOOST_ATTR, String(now + HIDDEN_BOOST_TTL_MS));
+    }
+    if (document.hidden) {
+      try {
+        document.dispatchEvent(new Event(HIDDEN_BOOST_TICK_EVENT));
+      } catch {}
+    }
+  }
+
   function readHiddenBoostFrames() {
     return Number(document.documentElement?.getAttribute('data-trb-boost-frames')) || 0;
+  }
+
+  function readHiddenBoostIdle() {
+    return Number(document.documentElement?.getAttribute('data-trb-boost-idle')) || 0;
   }
 
   function isPageShimInstalled() {
@@ -4840,6 +5109,7 @@
         shimInstalled: isPageShimInstalled(),
         boostAttrActive: Number(document.documentElement?.getAttribute(HIDDEN_BOOST_ATTR)) > now,
         frames: readHiddenBoostFrames(),
+        idleCallbacks: readHiddenBoostIdle(),
         bgKeepAlive: {
           connected: bgInfo.connected,
           tickCount: bgInfo.tickCount,
@@ -5537,6 +5807,7 @@
         shimInstalled: isPageShimInstalled(),
         boostAttrActive: Number(document.documentElement?.getAttribute(HIDDEN_BOOST_ATTR)) > now,
         frames: readHiddenBoostFrames(),
+        idleCallbacks: readHiddenBoostIdle(),
       },
       domSnapshot: collectDomSnapshot(),
       stats: getCachedStats(),
@@ -5920,7 +6191,7 @@
       clearStepPrompt(false);
       setStage(0);
       busy = false;
-      setHiddenTabBoost(false);
+      syncHiddenTabBoost();
       if (lockAcquired) releaseOwnedTabLock();
       syncBgKeepAlive();
       render();

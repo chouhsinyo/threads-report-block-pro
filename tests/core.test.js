@@ -1355,3 +1355,92 @@ test('v2.5.3: buildDebugReport produces complete schema v2 payload with cross-ta
   }
 });
 
+// ---------------------------------------------------------------------------
+// v2.5.4: spin-free hidden-tab boost (rAF + rIC + TRB_TICK wakeup) & trigger plan
+// ---------------------------------------------------------------------------
+test('v2.5.4: installHiddenTabBoost accelerates requestIdleCallback, wakes on trb-boost-tick, and avoids MessageChannel spin-loop', async () => {
+  const { win, doc, attrs, cleanup } = makeFakePage({ hidden: true });
+  const nativeIdleCalls = [];
+  win.requestIdleCallback = (cb) => {
+    nativeIdleCalls.push(cb);
+    return nativeIdleCalls.length;
+  };
+  win.cancelIdleCallback = () => {};
+
+  try {
+    const api = core.installHiddenTabBoost(win, doc);
+    attrs.set('data-trb-boost', String(Date.now() + 5000));
+
+    // requestIdleCallback runs while hidden + boosted and respects cancelIdleCallback
+    let idleRan = 0;
+    win.requestIdleCallback((deadline) => {
+      assert.equal(typeof deadline.timeRemaining, 'function');
+      assert.ok(deadline.timeRemaining() >= 0);
+      idleRan += 1;
+    });
+    const cancelledIdle = win.requestIdleCallback(() => {
+      idleRan += 100;
+    });
+    win.cancelIdleCallback(cancelledIdle);
+    await waitUntil(() => idleRan >= 1, 500);
+    assert.equal(idleRan, 1);
+    assert.equal(attrs.get('data-trb-boost-idle'), '1');
+    assert.equal(nativeIdleCalls.length, 0);
+
+    // Chaining >3 rAFs inside one 16ms window must yield instead of spinning, and trb-boost-tick wakes it immediately
+    let chainCount = 0;
+    const step = () => {
+      chainCount += 1;
+      if (chainCount < 5) win.requestAnimationFrame(step);
+    };
+    win.requestAnimationFrame(step);
+    await waitUntil(() => chainCount >= 3, 500);
+    // Fire trb-boost-tick twice to flush remaining deferred bursts immediately without waiting for throttled timers
+    if (typeof doc.listeners['trb-boost-tick'] === 'function') {
+      doc.listeners['trb-boost-tick']();
+      doc.listeners['trb-boost-tick']();
+    }
+    await waitUntil(() => chainCount === 5, 500);
+    assert.equal(chainCount, 5);
+    assert.ok(Number(attrs.get('data-trb-boost-frames')) >= 5);
+
+    // Returning to visible hands requestIdleCallback back to native
+    doc.hidden = false;
+    win.requestIdleCallback(() => {});
+    assert.equal(nativeIdleCalls.length, 1);
+  } finally {
+    cleanup();
+  }
+});
+
+test('v2.5.4: buildMenuTriggerPlan escalates click -> synthetic -> keyboard on primary header button before backup candidates', () => {
+  const highScorePlan = core.buildMenuTriggerPlan(
+    [
+      { score: 110, strategy: '同行最右+更多標籤(110)' },
+      { score: 80, strategy: '更多標籤+選單屬性(80)' },
+      { score: 80, strategy: '更多標籤+選單屬性(80)' },
+    ],
+    { isHidden: true }
+  );
+  assert.deepEqual(
+    highScorePlan.map((s) => `${s.candidateIdx}:${s.triggerMode}:${Boolean(s.onlyWhenNoPortal)}`),
+    ['0:click:false', '0:synthetic:true', '0:keyboard:true', '1:synthetic:false']
+  );
+
+  const lowScorePlan = core.buildMenuTriggerPlan(
+    [
+      { score: 80, strategy: 'A(80)' },
+      { score: 80, strategy: 'B(80)' },
+      { score: 50, strategy: 'C(50)' },
+    ],
+    { isHidden: false }
+  );
+  assert.deepEqual(
+    lowScorePlan.map((s) => `${s.candidateIdx}:${s.triggerMode}`),
+    ['0:click', '0:synthetic', '0:keyboard', '1:synthetic', '2:synthetic']
+  );
+
+  assert.deepEqual(core.buildMenuTriggerPlan([]), []);
+});
+
+
