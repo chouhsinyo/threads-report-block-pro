@@ -22,16 +22,16 @@
 <a id="繁體中文"></a>
 ## 繁體中文
 
-全新設計的 Threads 網頁版封鎖與檢舉輔助瀏覽器擴充功能（**最新版本：`v2.5.1`**，Manifest V3，適用 Chrome 111+ / Edge / Brave，**新安裝預設只封鎖**、**自動模式動作鎖定**、**萬筆佇列低記憶體分片儲存**，需要時亦可一鍵檢舉＋封鎖）。
+全新設計的 Threads 網頁版封鎖與檢舉輔助瀏覽器擴充功能（**最新版本：`v2.5.2`**，Manifest V3，適用 Chrome 111+ / Edge / Brave，**新安裝預設只封鎖**、**自動模式動作鎖定**、**萬筆佇列低記憶體分片儲存**，需要時亦可一鍵檢舉＋封鎖）。
 
 > 本專案基於 [davidberger1210/threads-report-block](https://github.com/davidberger1210/threads-report-block)（MIT License）全面重構並獨立維護。
 
-### 📦 最新版本下載（`v2.5.1` — 下載 ZIP 後 30 秒完成安裝）
+### 📦 最新版本下載（`v2.5.2` — 下載 ZIP 後 30 秒完成安裝）
 
 | 項目 | 下載連結 | 說明 |
 |---|---|---|
 | **Chrome / Edge / Brave 擴充功能（永遠最新）** | 👉 **[下載 threads-report-block-pro-extension.zip](https://github.com/chouhsinyo/threads-report-block-pro/releases/latest/download/threads-report-block-pro-extension.zip)** | 推薦：直接指向最新 Release ZIP |
-| **指定版本 `v2.5.1` 套件** | 👉 **[下載 threads-report-block-pro-v2.5.1.zip](https://github.com/chouhsinyo/threads-report-block-pro/releases/download/v2.5.1/threads-report-block-pro-v2.5.1.zip)** | 自動模式綁定單一分頁（其他分頁零干擾）、模式按鈕動態高亮與測試穩定化 |
+| **指定版本 `v2.5.2` 套件** | 👉 **[下載 threads-report-block-pro-v2.5.2.zip](https://github.com/chouhsinyo/threads-report-block-pro/releases/download/v2.5.2/threads-report-block-pro-v2.5.2.zip)** | 自動模式綁定單一分頁（其他分頁零干擾）、模式按鈕動態高亮與測試穩定化 |
 | **所有歷史版本 & 審查報告** | 👉 **[GitHub Releases 發布頁面](https://github.com/chouhsinyo/threads-report-block-pro/releases)** ｜ **[審查報告與修正紀錄](./docs/CODE_REVIEW_AND_FIXES.md)** | 含完整中英文審查報告與驗證過程 |
 
 **30 秒載入步驟**：
@@ -44,10 +44,11 @@
 
 ---
 
-### 🚀 `v2.5.1` 最新更新摘要
+### 🚀 `v2.5.2` 最新更新摘要
 
 完整中英文審查報告與歷史修正請見 👉 **[docs/CODE_REVIEW_AND_FIXES.md](./docs/CODE_REVIEW_AND_FIXES.md)**：
 
+- **背景分頁選單診斷與穩定性（`v2.5.2`）**：點 ⋯ 後把 `<main>` 外的浮層選單和貼文串延遲載入的貼文分開比對（失敗訊息不再把貼文誤列成「最後看到」）；候選按鈕被重新渲染時會重抓，並先等主頁 DOM 穩定；失敗訊息列出每次嘗試是前景或背景、shim 是否安裝與加速影格數；除錯報告新增跨跳頁保留的去識別化 `lastFailure` 快照。
 - **自動模式只綁定單一分頁＋模式按鈕動態高亮（`v2.5.1`）**：開啟自動模式時綁定該分頁的 `sessionStorage` 分頁識別（跨跳頁保留），你在其他 Threads 分頁正常瀏覽任何主頁、白名單、自己的主頁或按 `Esc` 都完全不會干擾或誤導走；同時移除按鈕「（預設）」字樣，依所選模式動態切換「只封鎖 / 檢舉＋封鎖」紅色高亮，並修正 Node 22 測試時序穩定性。
 - **自動模式動作鎖定與背景分頁 rAF 加速（`v2.5.0`）**：開啟自動時快照當下動作、檢舉理由與備註匹配設定至 `autoSession` 並鎖定至停止為止，避免執行中誤切換；同時注入主世界 `page-shim.js` 補強背景分頁 rAF（註：若仍受瀏覽器隱藏分頁繪製節流限制，建議將 Threads 獨立拉出為單獨未最小化視窗執行）。
 - **檢舉精靈與選單偵測大幅強化（`v2.4.3`）**：修正合成 `Esc` 誤觸中止自動模式、修正「未滿最低年齡限制」說明頁標題「檢舉」覆蓋底部送出鈕、僅在點擊 `⋯` 後新掛載節點與獨立 Portal 中搜尋選單、徹底排除無標籤鈴鐺鈕誤點。
@@ -96,16 +97,16 @@
 <a id="english"></a>
 ## English
 
-**Threads Report & Block Pro** (**Latest: `v2.5.1`**) is a redesigned, high-reliability Manifest V3 browser extension for Threads web (`threads.com` / `threads.net`), compatible with Chrome 111+, Edge, and Brave. **Defaults safely to Block-Only mode** (step confirmation OFF by default), **locks your chosen action during auto runs**, and uses **v3 sharded low-memory storage** for 10,000+ account queues.
+**Threads Report & Block Pro** (**Latest: `v2.5.2`**) is a redesigned, high-reliability Manifest V3 browser extension for Threads web (`threads.com` / `threads.net`), compatible with Chrome 111+, Edge, and Brave. **Defaults safely to Block-Only mode** (step confirmation OFF by default), **locks your chosen action during auto runs**, and uses **v3 sharded low-memory storage** for 10,000+ account queues.
 
 > Forked & independently rewritten from [davidberger1210/threads-report-block](https://github.com/davidberger1210/threads-report-block) under the MIT License.
 
-### 📦 Latest Download (`v2.5.1` — 30-Second Unpacked ZIP Setup)
+### 📦 Latest Download (`v2.5.2` — 30-Second Unpacked ZIP Setup)
 
 | Package | Direct Download | Notes |
 |---|---|---|
 | **Chrome / Edge / Brave Extension (Always Latest)** | 👉 **[Download threads-report-block-pro-extension.zip](https://github.com/chouhsinyo/threads-report-block-pro/releases/latest/download/threads-report-block-pro-extension.zip)** | Recommended: always points to the latest release ZIP |
-| **Pinned `v2.5.1` Extension ZIP** | 👉 **[Download threads-report-block-pro-v2.5.1.zip](https://github.com/chouhsinyo/threads-report-block-pro/releases/download/v2.5.1/threads-report-block-pro-v2.5.1.zip)** | Single-tab auto binding (zero interference on other Threads tabs), dynamic mode highlight & Node 22 test stability |
+| **Pinned `v2.5.2` Extension ZIP** | 👉 **[Download threads-report-block-pro-v2.5.2.zip](https://github.com/chouhsinyo/threads-report-block-pro/releases/download/v2.5.2/threads-report-block-pro-v2.5.2.zip)** | Single-tab auto binding (zero interference on other Threads tabs), dynamic mode highlight & Node 22 test stability |
 | **All Releases & Audit Report** | 👉 **[GitHub Releases](https://github.com/chouhsinyo/threads-report-block-pro/releases)** · **[Code Review & Fix Log](./docs/CODE_REVIEW_AND_FIXES.md)** | Full bilingual review report & verification details |
 
 **30-Second Steps**:
@@ -118,10 +119,11 @@
 
 ---
 
-### 🚀 `v2.5.1` Release Highlights
+### 🚀 `v2.5.2` Release Highlights
 
 See the full bilingual technical write-up and historical audit log in 👉 **[docs/CODE_REVIEW_AND_FIXES.md](./docs/CODE_REVIEW_AND_FIXES.md)**:
 
+- **Background-Tab Menu Diagnostics & Robustness (`v2.5.2`)**: After clicking ⋯, portal menus outside `<main>` are matched separately from lazily loaded feed posts (no more post rows shown as "last seen"); stale candidates are re-resolved and the profile DOM is allowed to settle first; failures now list each attempt (foreground/background), shim status and boosted frame count; the debug report adds a de-identified `lastFailure` snapshot that survives profile navigation.
 - **Single-Tab Auto Binding & Dynamic Mode Button Highlight (`v2.5.1`)**: Auto Mode now binds to the tab where it was started (via `sessionStorage` tab ID persisted across navigations), so browsing other Threads tabs—including your own profile, whitelisted friends, queued profiles, or pressing `Esc`—never interferes or redirects; also removed the hardcoded `(Default)` button text in favor of dynamic mode highlighting and stabilized the Node 22 `MessageChannel` unit test.
 - **Auto-Mode Action Lock & Hidden-Tab rAF Boost (`v2.5.0`)**: Snapshots the chosen action, report reason, and note-matching setting into `autoSession` when Auto Mode starts and locks controls until stopped; injects MAIN-world `page-shim.js` to boost rAF in hidden tabs (for highest reliability while multitasking, keep Threads in its own unminimized window).
 - **Hardened Report Wizard & Menu Detection (`v2.4.3`)**: Stopped synthetic `Escape` from self-aborting Auto Mode, fixed report info dialogs where the header `檢舉` shadowed the bottom submit button, scoped `⋯` menu detection to newly added nodes & sibling portals, and excluded unlabeled bell icons.

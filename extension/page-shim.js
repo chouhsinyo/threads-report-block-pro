@@ -95,6 +95,10 @@
     win.requestAnimationFrame = raf;
     win.cancelAnimationFrame = caf;
     const api = { isBoostOn, stats, flush, BOOST_ATTR };
+    // Install marker readable from the isolated content-script world (proves the MAIN-world shim is live)
+    try {
+      if (doc.documentElement) doc.documentElement.setAttribute('data-trb-shim', '1');
+    } catch {}
     try {
       Object.defineProperty(win, '__trbHiddenTabBoost', { value: api, configurable: true });
     } catch {

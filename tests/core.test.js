@@ -1120,3 +1120,21 @@ test('v2.5.1: autoSession binds to a single ownerTabId so other Threads tabs nev
   assert.equal(core.isAutoOwnedByTab(stopped, 'ts_tab_A'), false);
   assert.equal(core.isAutoOwnedByOtherTab(stopped, 'ts_tab_B'), false);
 });
+
+test('classifyAddedMenuNode keeps menu portals separate from lazily loaded posts inside <main>', () => {
+  const mk = (parent = null) => {
+    const n = { nodeType: 1, parent };
+    n.contains = (x) => { for (let c = x; c; c = c.parent) if (c === n) return true; return false; };
+    return n;
+  };
+  const root = mk();
+  const main = mk(root);
+  const buckets = { outside: [], inside: [] };
+  for (let i = 0; i < 80; i += 1) core.classifyAddedMenuNode(mk(main), main, buckets);
+  const portal = mk(root);
+  assert.equal(core.classifyAddedMenuNode(portal, main, buckets), 'outside');
+  assert.deepEqual(buckets.outside, [portal]);
+  assert.equal(buckets.inside.length, 15);
+  assert.equal(core.classifyAddedMenuNode(root, main, buckets), 'skip');
+  assert.equal(core.classifyAddedMenuNode({ nodeType: 3 }, main, buckets), 'skip');
+});

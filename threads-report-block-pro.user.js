@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Threads 檢舉＋封鎖小幫手 Pro
 // @namespace    chouhsinyo/threads-report-block-pro
-// @version      2.5.1
+// @version      2.5.2
 // @description  全新設計的 Threads 網頁版封鎖＋檢舉工作台（預設為只封鎖模式，支援背景分頁持續執行）：一鍵開關啟用/停用、Shadow DOM 隔離介面、信心分數選單定位、狀態機檢舉引擎、MutationObserver 即時偵測與分片低記憶體儲存、自動重試與封鎖驗證、白名單與本人帳號保護、風控熔斷與多語系支援。
 // @icon         data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0Ij48ZGVmcz48bGluZWFyR3JhZGllbnQgaWQ9ImJnIiB4MT0iMCIgeTE9IjAiIHgyPSIxIiB5Mj0iMSI+PHN0b3Agb2Zmc2V0PSIwJSIgc3RvcC1jb2xvcj0iIzFmMjIyOCIvPjxzdG9wIG9mZnNldD0iMTAwJSIgc3RvcC1jb2xvcj0iIzExMTIxNiIvPjwvbGluZWFyR3JhZGllbnQ+PGxpbmVhckdyYWRpZW50IGlkPSJzaGllbGQiIHgxPSIwIiB5MT0iMCIgeDI9IjEiIHkyPSIxIj48c3RvcCBvZmZzZXQ9IjAlIiBzdG9wLWNvbG9yPSIjZmY2YjZiIi8+PHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjYzkyYTJhIi8+PC9saW5lYXJHcmFkaWVudD48L2RlZnM+PHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTQiIGZpbGw9InVybCgjYmcpIi8+PHBhdGggZD0iTTMyIDhMNTIgMTZWMzFDNTIgNDQuMiA0My40IDUzLjYgMzIgNTdDMjAuNiA1My42IDEyIDQ0LjIgMTIgMzFWMTZMMzIgOFoiIGZpbGw9InVybCgjc2hpZWxkKSIvPjxjaXJjbGUgY3g9IjMyIiBjeT0iMzEiIHI9IjExIiBmaWxsPSJub25lIiBzdHJva2U9IiNmZmZmZmYiIHN0cm9rZS13aWR0aD0iNC4yIi8+PGxpbmUgeDE9IjI0LjUiIHkxPSIzOC41IiB4Mj0iMzkuNSIgeTI9IjIzLjUiIHN0cm9rZT0iI2ZmZmZmZiIgc3Ryb2tlLXdpZHRoPSI0LjIiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPjwvc3ZnPg==
 // @downloadURL  https://github.com/chouhsinyo/threads-report-block-pro/raw/main/threads-report-block-pro.user.js
@@ -22,7 +22,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '2.5.1';
+  const VERSION = '2.5.2';
   const META_STORAGE_KEY = 'trb_pro_meta_v3';
   const QUEUE_STORAGE_KEY = 'trb_pro_queue_v3';
   const DONE_BUCKET_PREFIX = 'trb_pro_done_b';
@@ -471,6 +471,10 @@
     win.requestAnimationFrame = raf;
     win.cancelAnimationFrame = caf;
     const api = { isBoostOn, stats, flush, BOOST_ATTR };
+    // Install marker readable from the isolated content-script world (proves the MAIN-world shim is live)
+    try {
+      if (doc.documentElement) doc.documentElement.setAttribute('data-trb-shim', '1');
+    } catch {}
     try {
       Object.defineProperty(win, '__trbHiddenTabBoost', { value: api, configurable: true });
     } catch {
@@ -483,6 +487,22 @@
       });
     }
     return api;
+  }
+
+  // 點擊 ⋯ 後新增的節點分流：選單是掛在 main 之外的浮層（portal），main 內新增的多半是貼文串延遲載入，
+  // 兩者分開收集、各自設上限，避免貼文列塞滿緩衝區而漏掉真正的選單節點。
+  function classifyAddedMenuNode(node, main, { outside, inside }, { outsideCap = 60, insideCap = 15 } = {}) {
+    if (!node || node.nodeType !== 1) return 'skip';
+    if (main && (node === main || (typeof node.contains === 'function' && node.contains(main)))) return 'skip';
+    const inMain = Boolean(main && typeof main.contains === 'function' && main.contains(node));
+    if (inMain) {
+      if (inside.length >= insideCap) return 'full';
+      inside.push(node);
+      return 'inside';
+    }
+    if (outside.length >= outsideCap) return 'full';
+    outside.push(node);
+    return 'outside';
   }
 
   // 候選選單按鈕評分函式（純邏輯，方便測試）：防止誤點 IG / 鈴鐺 / 分享 / 切換鈕
@@ -1566,6 +1586,7 @@
     resolveReason,
     inferReasonFromNote,
     scoreMenuCandidate,
+    classifyAddedMenuNode,
     normalizeAutoSession,
     buildAutoSession,
     reconcileAutoSession,
@@ -3294,6 +3315,32 @@
     return scored.sort((a, b) => b.score - a.score);
   }
 
+  // Wait until the subtree stops mutating (quietMs without mutations), capped at maxMs.
+  // Profile header re-renders while the feed loads; picking candidates mid-render yields detached nodes.
+  function waitForDomQuiet(root, quietMs = 300, maxMs = 2500) {
+    return new Promise((resolve) => {
+      if (!root || typeof MutationObserver !== 'function') { resolve(false); return; }
+      let quietTimer = null;
+      let done = false;
+      const finish = (quiet) => {
+        if (done) return;
+        done = true;
+        clearTimeout(quietTimer);
+        clearTimeout(capTimer);
+        mo.disconnect();
+        resolve(quiet);
+      };
+      const arm = () => {
+        clearTimeout(quietTimer);
+        quietTimer = setTimeout(() => finish(true), quietMs);
+      };
+      const mo = new MutationObserver(arm);
+      const capTimer = setTimeout(() => finish(false), maxMs);
+      mo.observe(root, { childList: true, subtree: true });
+      arm();
+    });
+  }
+
   async function openProfileMenu() {
     setStage(1);
     if (window.scrollY > 100) {
@@ -3304,6 +3351,7 @@
     await waitFor(() => followersRow() || findProfileFollowButton() || isAlreadyBlockedPage(), 5000);
     if (isAlreadyBlockedPage()) return { alreadyBlocked: true };
 
+    await waitForDomQuiet(getMainRoot() || document.body);
     const candidates = collectProfileMenuCandidates();
     if (!candidates.length) {
       throw new Error('找不到頭像旁的 ⋯ 按鈕（請確認在個人主頁頂部）');
@@ -3311,41 +3359,60 @@
 
     const main = getMainRoot();
     let lastMenuSummary = '';
-    for (const { el, strategy } of candidates.slice(0, 3)) {
-      const addedRoots = [];
+    const attempts = [];
+    for (let attemptIdx = 0; attemptIdx < Math.min(3, candidates.length); attemptIdx += 1) {
+      let { el, strategy } = candidates[attemptIdx];
+      // 主頁表頭可能在貼文串載入時被 React 重新渲染：舊節點已脫離 DOM 時重新取得同順位候選，避免「點了空氣」
+      if (!el.isConnected) {
+        const fresh = collectProfileMenuCandidates();
+        if (fresh[attemptIdx]) ({ el, strategy } = fresh[attemptIdx]);
+      }
+      const outsideRoots = [];
+      const insideRoots = [];
+      const buckets = { outside: outsideRoots, inside: insideRoots };
       const addedSet = new Set();
       let clickObserver = null;
       if (typeof MutationObserver === 'function' && document.body) {
         clickObserver = new MutationObserver((mutations) => {
-          for (let i = 0; i < mutations.length && addedRoots.length < 60; i += 1) {
+          for (let i = 0; i < mutations.length; i += 1) {
             const added = mutations[i].addedNodes;
-            for (let j = 0; j < added.length && addedRoots.length < 60; j += 1) {
+            for (let j = 0; j < added.length; j += 1) {
               const node = added[j];
               if (!node || node.nodeType !== 1) continue;
               if (hostEl.contains(node) || addedSet.has(node)) continue;
               if (node.tagName === 'SCRIPT' || node.tagName === 'STYLE' || node.tagName === 'LINK') continue;
-              if (main && (node === main || node.contains(main))) continue;
               addedSet.add(node);
-              addedRoots.push(node);
+              classifyAddedMenuNode(node, main, buckets);
             }
           }
         });
         clickObserver.observe(document.body, { childList: true, subtree: true });
       }
+      // Menus are portals outside <main>: search those first; in-main additions (lazy-loaded posts) last
+      const addedRoots = { get length() { return outsideRoots.length + insideRoots.length; } };
+      const orderedRoots = () => [...insideRoots, ...outsideRoots]; // searched from the end -> outside first
 
+      const hiddenAtClick = document.hidden;
+      let clicked = false;
       let found = null;
       try {
-        smartClick(el);
-        found = await waitFor(() => {
+        clicked = smartClick(el);
+        found = !clicked ? null : await waitFor(() => {
+          const roots = orderedRoots();
           return (
-            findMenuActionItemWithRoot(getReportMenuMatchers(), { addedRoots }) ||
-            findMenuActionItemWithRoot(getBlockActionMatchers(), { addedRoots })
+            findMenuActionItemWithRoot(getReportMenuMatchers(), { addedRoots: roots }) ||
+            findMenuActionItemWithRoot(getBlockActionMatchers(), { addedRoots: roots })
           );
         }, document.hidden ? 6000 : 2400);
       } finally {
         if (clickObserver) clickObserver.disconnect();
       }
 
+      attempts.push(
+        `${strategy || '?'}${clicked ? '' : '·節點已失效'}${hiddenAtClick ? '·背景' : '·前景'}` +
+          `·浮層${outsideRoots.length}/貼文${insideRoots.length}`
+      );
+      lastMenuAttempts = attempts.slice();
       if (found) return { alreadyBlocked: false, strategy, menuRoot: found.root };
 
       const menuItems = [...document.querySelectorAll('[role="menuitem"]')]
@@ -3355,8 +3422,8 @@
         .slice(0, 5);
       if (menuItems.length) {
         lastMenuSummary = menuItems.join('、');
-      } else if (addedRoots.length) {
-        lastMenuSummary = addedRoots
+      } else if (outsideRoots.length) {
+        lastMenuSummary = outsideRoots
           .filter((n) => n.isConnected && visible(n, { allowZeroOpacityWhenHidden: true }))
           .map((n) => normalizeUiText(n.textContent).slice(0, 36))
           .filter(Boolean)
@@ -3368,10 +3435,13 @@
       await sleep(250);
     }
 
-    const bgHint = document.hidden
-      ? `；背景分頁，加速影格 ${readHiddenBoostFrames()}，shim=${hiddenBoostInstallMode}`
+    const anyHidden = attempts.some((a) => a.includes('·背景')) || document.hidden;
+    const bgHint = anyHidden
+      ? `；背景分頁，shim=${isPageShimInstalled() ? '已安裝' : '未安裝'}，加速影格 ${readHiddenBoostFrames()}`
       : '';
-    throw new Error(`點了 ⋯ 但沒出現檢舉/封鎖選單（最後看到：${lastMenuSummary || '無選單'}${bgHint}）`);
+    throw new Error(
+      `點了 ⋯ 但沒出現檢舉/封鎖選單（最後看到：${lastMenuSummary || '無浮層選單'}${bgHint}；嘗試：${attempts.join('｜')}）`
+    );
   }
 
   function isHeadingElement(el) {
@@ -4256,6 +4326,39 @@
   function readHiddenBoostFrames() {
     return Number(document.documentElement?.getAttribute('data-trb-boost-frames')) || 0;
   }
+
+  function isPageShimInstalled() {
+    return document.documentElement?.getAttribute('data-trb-shim') === '1';
+  }
+
+  let lastMenuAttempts = [];
+
+  // Each queued profile is a full page load (location.href), so in-memory diagnostics are gone by the time
+  // the user copies the debug report. Keep a de-identified snapshot of the last failure in this tab's
+  // sessionStorage (survives same-tab navigation, dies with the tab, a few hundred bytes).
+  const LAST_FAILURE_KEY = 'trb_last_failure_v1';
+  function rememberLastFailure(err) {
+    try {
+      const snap = {
+        at: new Date().toISOString(),
+        version: VERSION,
+        error: String(err && err.message ? err.message : err).replace(/@[A-Za-z0-9._]+/g, '@<handle>').slice(0, 600),
+        hiddenAtFailure: document.hidden,
+        shimInstalled: isPageShimInstalled(),
+        boostAttrActive: Number(document.documentElement?.getAttribute(HIDDEN_BOOST_ATTR)) > Date.now(),
+        frames: readHiddenBoostFrames(),
+        attempts: lastMenuAttempts.slice(0, 5),
+      };
+      sessionStorage.setItem(LAST_FAILURE_KEY, JSON.stringify(snap));
+    } catch {}
+  }
+  function readLastFailure() {
+    try {
+      return JSON.parse(sessionStorage.getItem(LAST_FAILURE_KEY) || 'null');
+    } catch {
+      return null;
+    }
+  }
   let grabbingFans = false;
   let lastErrorSummary = '';
 
@@ -4904,7 +5007,13 @@
       },
       lastError: lastErrorSummary || null,
       hidden: document.hidden,
-      hiddenBoost: { install: hiddenBoostInstallMode, frames: readHiddenBoostFrames() },
+      hiddenBoost: {
+        install: hiddenBoostInstallMode,
+        shimInstalled: isPageShimInstalled(),
+        frames: readHiddenBoostFrames(),
+      },
+      lastMenuAttempts,
+      lastFailure: readLastFailure(),
       autoSession: state.auto ? normalizeAutoSession(state.autoSession) : null,
     };
     const text = JSON.stringify(info, null, 2);
@@ -5196,6 +5305,7 @@
       throw lastErr;
     } catch (e) {
       lastErrorSummary = e.message;
+      if (!(e instanceof UserCancelledError)) rememberLastFailure(e);
       if (e instanceof UserCancelledError) {
         msg(e.message, 'warn');
       } else if (e instanceof RateLimitError) {
