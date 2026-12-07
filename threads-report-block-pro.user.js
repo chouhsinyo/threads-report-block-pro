@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Threads 檢舉＋封鎖小幫手 Pro
 // @namespace    chouhsinyo/threads-report-block-pro
-// @version      2.4.3
+// @version      2.5.0
 // @description  全新設計的 Threads 網頁版封鎖＋檢舉工作台（預設為只封鎖模式，支援背景分頁持續執行）：一鍵開關啟用/停用、Shadow DOM 隔離介面、信心分數選單定位、狀態機檢舉引擎、MutationObserver 即時偵測與分片低記憶體儲存、自動重試與封鎖驗證、白名單與本人帳號保護、風控熔斷與多語系支援。
 // @icon         data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0Ij48ZGVmcz48bGluZWFyR3JhZGllbnQgaWQ9ImJnIiB4MT0iMCIgeTE9IjAiIHgyPSIxIiB5Mj0iMSI+PHN0b3Agb2Zmc2V0PSIwJSIgc3RvcC1jb2xvcj0iIzFmMjIyOCIvPjxzdG9wIG9mZnNldD0iMTAwJSIgc3RvcC1jb2xvcj0iIzExMTIxNiIvPjwvbGluZWFyR3JhZGllbnQ+PGxpbmVhckdyYWRpZW50IGlkPSJzaGllbGQiIHgxPSIwIiB5MT0iMCIgeDI9IjEiIHkyPSIxIj48c3RvcCBvZmZzZXQ9IjAlIiBzdG9wLWNvbG9yPSIjZmY2YjZiIi8+PHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjYzkyYTJhIi8+PC9saW5lYXJHcmFkaWVudD48L2RlZnM+PHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTQiIGZpbGw9InVybCgjYmcpIi8+PHBhdGggZD0iTTMyIDhMNTIgMTZWMzFDNTIgNDQuMiA0My40IDUzLjYgMzIgNTdDMjAuNiA1My42IDEyIDQ0LjIgMTIgMzFWMTZMMzIgOFoiIGZpbGw9InVybCgjc2hpZWxkKSIvPjxjaXJjbGUgY3g9IjMyIiBjeT0iMzEiIHI9IjExIiBmaWxsPSJub25lIiBzdHJva2U9IiNmZmZmZmYiIHN0cm9rZS13aWR0aD0iNC4yIi8+PGxpbmUgeDE9IjI0LjUiIHkxPSIzOC41IiB4Mj0iMzkuNSIgeTI9IjIzLjUiIHN0cm9rZT0iI2ZmZmZmZiIgc3Ryb2tlLXdpZHRoPSI0LjIiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPjwvc3ZnPg==
 // @downloadURL  https://github.com/chouhsinyo/threads-report-block-pro/raw/main/threads-report-block-pro.user.js
@@ -15,13 +15,14 @@
 // @grant        GM_deleteValue
 // @grant        GM_addValueChangeListener
 // @grant        GM_registerMenuCommand
+// @grant        unsafeWindow
 // @run-at       document-idle
 // ==/UserScript==
 
 (function () {
   'use strict';
 
-  const VERSION = '2.4.3';
+  const VERSION = '2.5.0';
   const META_STORAGE_KEY = 'trb_pro_meta_v3';
   const QUEUE_STORAGE_KEY = 'trb_pro_queue_v3';
   const DONE_BUCKET_PREFIX = 'trb_pro_done_b';
@@ -307,6 +308,165 @@
       if (r.noteKeywords && r.noteKeywords.test(text)) return r.id;
     }
     return resolveReason(fallbackId).id;
+  }
+
+  // =========================================================================
+  // 自動模式動作鎖定（autoSession）：開啟自動時快照使用者選擇，執行期間不受任何設定切換影響，直到停止
+  // =========================================================================
+  const AUTO_MODES = ['block', 'report_block'];
+
+  function normalizeAutoSession(raw) {
+    if (!raw || typeof raw !== 'object' || !AUTO_MODES.includes(raw.mode)) return null;
+    return {
+      mode: raw.mode,
+      reason: resolveReason(raw.reason).id,
+      autoMatchReason: Boolean(raw.autoMatchReason),
+      startedAt: Number(raw.startedAt) || 0,
+    };
+  }
+
+  // Snapshot the user's current choice (autoBlockOnly / reason / autoMatchReason) into a locked session
+  function buildAutoSession(st, now = Date.now()) {
+    const src = st && typeof st === 'object' ? st : {};
+    return {
+      mode: src.autoBlockOnly === false ? 'report_block' : 'block',
+      reason: resolveReason(src.reason).id,
+      autoMatchReason: Boolean(src.autoMatchReason),
+      startedAt: Number(now) || 0,
+    };
+  }
+
+  // Session that must be in effect for a given state: null when auto is off; existing session kept when on
+  function reconcileAutoSession(st, now = Date.now()) {
+    if (!st || !st.auto || st.enabled === false) return null;
+    return normalizeAutoSession(st.autoSession) || buildAutoSession(st, now);
+  }
+
+  // The action auto mode performs. Reads ONLY the locked session, never the live checkboxes.
+  function resolveAutoAction(st, note = '') {
+    const session = normalizeAutoSession(st && st.autoSession) || buildAutoSession(st, 0);
+    const withReport = session.mode === 'report_block';
+    const reasonId =
+      withReport && session.autoMatchReason && note ? inferReasonFromNote(note, session.reason) : session.reason;
+    return { mode: session.mode, withReport, reasonId };
+  }
+
+  function describeAutoMode(mode) {
+    return mode === 'report_block' ? '檢舉＋封鎖' : '只封鎖';
+  }
+
+  // =========================================================================
+  // 背景分頁加速器（在「頁面主世界」執行）：Chrome 對隱藏分頁停止 requestAnimationFrame，
+  // Threads 的 ⋯ 浮層選單依賴 rAF 掛載／定位，導致背景分頁「點了 ⋯ 但無選單」。
+  // 僅在內容腳本設定 data-trb-boost（到期時間戳）且分頁隱藏時，將 rAF 改由 MessageChannel 以約 16ms 節奏執行；
+  // 到期或分頁回到前景即自動停用，並把未執行的回呼交還原生 rAF。此函式需以 toString() 注入主世界，不可引用外部變數。
+  // =========================================================================
+  function installHiddenTabBoost(win, doc) {
+    if (!win || !doc || win.__trbHiddenTabBoost) return win && win.__trbHiddenTabBoost;
+    const BOOST_ATTR = 'data-trb-boost';
+    const FRAME_MS = 16;
+    const nativeRaf = typeof win.requestAnimationFrame === 'function' ? win.requestAnimationFrame.bind(win) : null;
+    const nativeCaf = typeof win.cancelAnimationFrame === 'function' ? win.cancelAnimationFrame.bind(win) : null;
+    const perf = win.performance && typeof win.performance.now === 'function' ? win.performance : Date;
+    const nowMs = () => (perf === Date ? Date.now() : perf.now());
+    const ID_BASE = 0x40000000;
+    let nextId = ID_BASE;
+    let queue = new Map(); // id -> callback
+    let flushScheduled = false;
+    let lastFlushAt = 0;
+    let channel = null;
+    const stats = { boostedFrames: 0, boostedCallbacks: 0 };
+
+    const isBoostOn = () => {
+      if (!doc.hidden) return false;
+      const raw = doc.documentElement ? doc.documentElement.getAttribute(BOOST_ATTR) : null;
+      const until = Number(raw);
+      return Number.isFinite(until) && until > Date.now();
+    };
+
+    const handOffToNative = () => {
+      if (!queue.size) return;
+      const pending = queue;
+      queue = new Map();
+      if (!nativeRaf) return;
+      for (const cb of pending.values()) nativeRaf(cb);
+    };
+
+    const flush = () => {
+      flushScheduled = false;
+      if (!queue.size) return;
+      if (!isBoostOn()) {
+        handOffToNative();
+        return;
+      }
+      const t = nowMs();
+      if (t - lastFlushAt < FRAME_MS) {
+        scheduleFlush();
+        return;
+      }
+      lastFlushAt = t;
+      const batch = queue;
+      queue = new Map();
+      stats.boostedFrames += 1;
+      // Expose progress to the isolated-world content script (DOM attributes are shared across worlds)
+      if (stats.boostedFrames % 4 === 1 && doc.documentElement) {
+        doc.documentElement.setAttribute('data-trb-boost-frames', String(stats.boostedFrames));
+      }
+      for (const cb of batch.values()) {
+        stats.boostedCallbacks += 1;
+        try {
+          cb(t);
+        } catch (err) {
+          setTimeout(() => {
+            throw err;
+          }, 0);
+        }
+      }
+    };
+
+    const scheduleFlush = () => {
+      if (flushScheduled) return;
+      flushScheduled = true;
+      if (!channel && typeof win.MessageChannel === 'function') {
+        channel = new win.MessageChannel();
+        channel.port1.onmessage = flush;
+      }
+      if (channel) channel.port2.postMessage(0);
+      else setTimeout(flush, 0);
+    };
+
+    const raf = function requestAnimationFrame(cb) {
+      if (typeof cb !== 'function' || !isBoostOn()) {
+        return nativeRaf ? nativeRaf(cb) : setTimeout(() => cb(nowMs()), FRAME_MS);
+      }
+      nextId += 1;
+      queue.set(nextId, cb);
+      scheduleFlush();
+      return nextId;
+    };
+    const caf = function cancelAnimationFrame(id) {
+      if (typeof id === 'number' && id > ID_BASE && queue.has(id)) {
+        queue.delete(id);
+        return;
+      }
+      if (nativeCaf) nativeCaf(id);
+    };
+
+    win.requestAnimationFrame = raf;
+    win.cancelAnimationFrame = caf;
+    const api = { isBoostOn, stats, flush, BOOST_ATTR };
+    try {
+      Object.defineProperty(win, '__trbHiddenTabBoost', { value: api, configurable: true });
+    } catch {
+      win.__trbHiddenTabBoost = api;
+    }
+    // Return to native rAF as soon as the tab is visible again
+    if (typeof doc.addEventListener === 'function') {
+      doc.addEventListener('visibilitychange', () => {
+        if (!doc.hidden) handOffToNative();
+      });
+    }
+    return api;
   }
 
   // 候選選單按鈕評分函式（純邏輯，方便測試）：防止誤點 IG / 鈴鐺 / 分享 / 切換鈕
@@ -670,6 +830,7 @@
       stepMode: false,
       auto: false,
       autoBlockOnly: true,
+      autoSession: null,
       cooldownMinSec: DEFAULT_COOLDOWN_MIN_SEC,
       cooldownMaxSec: DEFAULT_COOLDOWN_MAX_SEC,
       autoRetries: DEFAULT_AUTO_RETRIES,
@@ -788,6 +949,14 @@
       stepMode: typeof raw.stepMode === 'boolean' ? raw.stepMode : base.stepMode,
       auto: enabled && typeof raw.auto === 'boolean' ? raw.auto : false,
       autoBlockOnly: typeof raw.autoBlockOnly === 'boolean' ? raw.autoBlockOnly : base.autoBlockOnly,
+      autoSession: reconcileAutoSession({
+        enabled,
+        auto: enabled && raw.auto === true,
+        autoSession: raw.autoSession,
+        autoBlockOnly: typeof raw.autoBlockOnly === 'boolean' ? raw.autoBlockOnly : base.autoBlockOnly,
+        reason: raw.reason,
+        autoMatchReason: raw.autoMatchReason,
+      }),
       cooldownMinSec,
       cooldownMaxSec,
       autoRetries: clampNumber(raw.autoRetries, 0, 3, base.autoRetries),
@@ -1248,6 +1417,7 @@
       stepMode: Boolean(st.stepMode),
       auto: Boolean(st.enabled !== false && st.auto),
       autoBlockOnly: typeof st.autoBlockOnly === 'boolean' ? st.autoBlockOnly : true,
+      autoSession: st.enabled !== false && st.auto ? normalizeAutoSession(st.autoSession) : null,
       cooldownMinSec: Number(st.cooldownMinSec) || DEFAULT_COOLDOWN_MIN_SEC,
       cooldownMaxSec: Number(st.cooldownMaxSec) || DEFAULT_COOLDOWN_MAX_SEC,
       autoRetries: Number.isFinite(Number(st.autoRetries)) ? Number(st.autoRetries) : DEFAULT_AUTO_RETRIES,
@@ -1380,6 +1550,12 @@
     resolveReason,
     inferReasonFromNote,
     scoreMenuCandidate,
+    normalizeAutoSession,
+    buildAutoSession,
+    reconcileAutoSession,
+    resolveAutoAction,
+    describeAutoMode,
+    installHiddenTabBoost,
     isVisibilityStyleAllowed,
     pickPreferredDialogEntry,
     shouldHandleKeydownEvent,
@@ -1660,6 +1836,7 @@
       lastWriterTabId: TAB_ID,
       enabled,
       auto: enabled && Boolean(next.auto),
+      autoSession: reconcileAutoSession({ ...next, enabled, auto: enabled && Boolean(next.auto) }),
       cooldownMinSec: minSec,
       cooldownMaxSec: maxSec,
       nextCooldownMs: clampNumber(next.nextCooldownMs, MIN_COOLDOWN_SEC * 1000, 600000, minSec * 1000),
@@ -1871,6 +2048,14 @@
       lastWriterTabId: typeof remoteMeta.lastWriterTabId === 'string' ? remoteMeta.lastWriterTabId : '',
       enabled,
       auto: enabled && Boolean(remoteMeta.auto),
+      autoSession: reconcileAutoSession({
+        enabled,
+        auto: enabled && Boolean(remoteMeta.auto),
+        autoSession: remoteMeta.autoSession || state.autoSession,
+        autoBlockOnly: typeof remoteMeta.autoBlockOnly === 'boolean' ? remoteMeta.autoBlockOnly : state.autoBlockOnly,
+        reason: remoteMeta.reason || state.reason,
+        autoMatchReason: remoteMeta.autoMatchReason,
+      }),
       autoBlockOnly: typeof remoteMeta.autoBlockOnly === 'boolean' ? remoteMeta.autoBlockOnly : state.autoBlockOnly,
       stepMode: typeof remoteMeta.stepMode === 'boolean' ? remoteMeta.stepMode : state.stepMode,
       reason: resolveReason(remoteMeta.reason || state.reason).id,
@@ -3125,7 +3310,7 @@
             findMenuActionItemWithRoot(getReportMenuMatchers(), { addedRoots }) ||
             findMenuActionItemWithRoot(getBlockActionMatchers(), { addedRoots })
           );
-        }, 2400);
+        }, document.hidden ? 6000 : 2400);
       } finally {
         if (clickObserver) clickObserver.disconnect();
       }
@@ -3152,7 +3337,10 @@
       await sleep(250);
     }
 
-    throw new Error(`點了 ⋯ 但沒出現檢舉/封鎖選單（最後看到：${lastMenuSummary || '無選單'}）`);
+    const bgHint = document.hidden
+      ? `；背景分頁，加速影格 ${readHiddenBoostFrames()}，shim=${hiddenBoostInstallMode}`
+      : '';
+    throw new Error(`點了 ⋯ 但沒出現檢舉/封鎖選單（最後看到：${lastMenuSummary || '無選單'}${bgHint}）`);
   }
 
   function isHeadingElement(el) {
@@ -3663,6 +3851,15 @@
       padding: 5px 2px; font-size: 12px; color: #dee2e6; cursor: pointer;
     }
     .trb-switch-row input { width: 15px; height: 15px; accent-color: #339af0; cursor: pointer; }
+    .trb-automode-row { cursor: default; }
+    .trb-automode-opts { display: flex; gap: 10px; }
+    .trb-automode-opts label { display: flex; align-items: center; gap: 4px; cursor: pointer; }
+    .trb-automode-opts input { margin: 0; }
+    .trb-automode-row.is-locked .trb-automode-opts label { opacity: 0.55; cursor: not-allowed; }
+    .trb-auto-locked {
+      margin: 2px 0 4px; padding: 5px 8px; border-radius: 6px; font-size: 11.5px;
+      background: rgba(51, 154, 240, 0.12); border: 1px solid rgba(51, 154, 240, 0.35); color: #a5d8ff;
+    }
 
     .trb-status-bar {
       padding: 7px 12px; background: rgba(0, 0, 0, 0.28); border-top: 1px solid rgba(255, 255, 255, 0.07);
@@ -3779,8 +3976,15 @@
 
           <div style="border-top:1px solid rgba(255,255,255,0.07);padding-top:6px">
             <label class="trb-switch-row"><span>逐步確認（紅框高亮每一步）</span><input type="checkbox" id="trb-step"></label>
+            <div class="trb-switch-row trb-automode-row" id="trb-automode-row" title="開啟自動前先選擇；自動執行期間鎖定，按停止後才能更改">
+              <span>自動模式動作</span>
+              <span class="trb-automode-opts">
+                <label><input type="radio" name="trb-automode" id="trb-automode-b" value="block"> 只封鎖</label>
+                <label><input type="radio" name="trb-automode" id="trb-automode-rb" value="report_block"> 檢舉＋封鎖</label>
+              </span>
+            </div>
             <label class="trb-switch-row"><span>自動連續處理（含隨機冷卻與熔斷）</span><input type="checkbox" id="trb-auto"></label>
-            <label class="trb-switch-row"><span>自動模式只封鎖（預設，不送檢舉）</span><input type="checkbox" id="trb-autob"></label>
+            <div id="trb-auto-locked" class="trb-auto-locked" style="display:none"></div>
             <label class="trb-switch-row" title="若名單備註含「詐騙/垃圾/霸凌/假帳號」等字眼，自動切換對應理由"><span>依備註自動匹配檢舉理由</span><input type="checkbox" id="trb-auto-reason"></label>
           </div>
         </div>
@@ -3982,6 +4186,45 @@
   })();
 
   let busy = false;
+
+  // 背景分頁加速器控制端：在 <html data-trb-boost="到期時間"> 標記執行期間，由主世界 shim 接手 rAF
+  const HIDDEN_BOOST_ATTR = 'data-trb-boost';
+  const HIDDEN_BOOST_TTL_MS = 15000;
+  let hiddenBoostTimer = null;
+
+  function installPageWorldBoost() {
+    // 擴充功能版由 manifest 的 world:"MAIN" page-shim.js 安裝；此處僅處理 userscript 版
+    if (HAS_CHROME_STORAGE) return 'extension_main_world';
+    try {
+      if (typeof unsafeWindow !== 'undefined' && unsafeWindow && unsafeWindow !== window) {
+        installHiddenTabBoost(unsafeWindow, unsafeWindow.document);
+        return 'unsafeWindow';
+      }
+    } catch {}
+    installHiddenTabBoost(window, document);
+    return 'window';
+  }
+  const hiddenBoostInstallMode = installPageWorldBoost();
+
+  function setHiddenTabBoost(on) {
+    const root = document.documentElement;
+    if (!root) return;
+    if (hiddenBoostTimer !== null) {
+      clearInterval(hiddenBoostTimer);
+      hiddenBoostTimer = null;
+    }
+    if (!on) {
+      root.removeAttribute(HIDDEN_BOOST_ATTR);
+      return;
+    }
+    const renew = () => root.setAttribute(HIDDEN_BOOST_ATTR, String(Date.now() + HIDDEN_BOOST_TTL_MS));
+    renew();
+    hiddenBoostTimer = setInterval(renew, 5000);
+  }
+
+  function readHiddenBoostFrames() {
+    return Number(document.documentElement?.getAttribute('data-trb-boost-frames')) || 0;
+  }
   let grabbingFans = false;
   let lastErrorSummary = '';
 
@@ -4236,18 +4479,42 @@
       addWlBtn.style.display = 'none';
     }
 
-    const effectiveReasonId =
-      state.autoMatchReason && item?.note
+    const effectiveReasonId = state.auto
+      ? resolveAutoAction(state, item?.note || '').reasonId
+      : state.autoMatchReason && item?.note
         ? inferReasonFromNote(item.note, state.reason)
         : resolveReason(state.reason).id;
     panel.querySelector('#trb-reason').value = effectiveReasonId;
 
     panel.querySelector('#trb-step').checked = state.stepMode;
     panel.querySelector('#trb-auto').checked = state.auto;
-    panel.querySelector('#trb-autob').checked = state.autoBlockOnly;
     panel.querySelector('#trb-auto-reason').checked = state.autoMatchReason;
 
-    const canAct = Boolean(h) && !whitelisted && !isOwn && !busy && !grabbingFans;
+    // 自動模式動作：未執行時顯示偏好（autoBlockOnly），執行中顯示並鎖定 autoSession 快照
+    const autoLocked = Boolean(state.auto);
+    const shownMode = autoLocked ? resolveAutoAction(state).mode : state.autoBlockOnly ? 'block' : 'report_block';
+    panel.querySelector('#trb-automode-b').checked = shownMode === 'block';
+    panel.querySelector('#trb-automode-rb').checked = shownMode === 'report_block';
+    panel.querySelector('#trb-automode-b').disabled = autoLocked;
+    panel.querySelector('#trb-automode-rb').disabled = autoLocked;
+    panel.querySelector('#trb-automode-row').classList.toggle('is-locked', autoLocked);
+    panel.querySelector('#trb-reason').disabled = autoLocked;
+    panel.querySelector('#trb-auto-reason').disabled = autoLocked;
+    const lockedEl = panel.querySelector('#trb-auto-locked');
+    if (autoLocked) {
+      const session = normalizeAutoSession(state.autoSession) || buildAutoSession(state, 0);
+      const reasonText =
+        session.mode === 'report_block'
+          ? `，理由：${session.autoMatchReason ? '依備註自動匹配（預設 ' : ''}${resolveReason(session.reason).shortLabel}${session.autoMatchReason ? '）' : ''}`
+          : '';
+      lockedEl.textContent = `🔒 自動執行中：${describeAutoMode(session.mode)}${reasonText}。按「停止自動」後才能更改`;
+      lockedEl.style.display = '';
+    } else {
+      lockedEl.style.display = 'none';
+    }
+
+    // 自動執行期間停用手動動作鈕，避免混入與鎖定選擇不同的動作
+    const canAct = Boolean(h) && !whitelisted && !isOwn && !busy && !grabbingFans && !state.auto;
     panel.querySelector('#trb-rb').disabled = !canAct;
     panel.querySelector('#trb-b').disabled = !canAct;
     panel.querySelector('#trb-skip').disabled = !h || busy || grabbingFans;
@@ -4288,17 +4555,37 @@
   panel.querySelector('#trb-step-cancel').onclick = () => clearStepPrompt(false);
 
   panel.querySelector('#trb-reason').onchange = (e) => {
+    if (state.auto) {
+      render();
+      msg('自動執行中，檢舉理由已鎖定；請先停止自動再更改', 'warn');
+      return;
+    }
     saveState((s) => ({ ...s, reason: resolveReason(e.target.value).id }), { replace: true });
   };
   panel.querySelector('#trb-step').onchange = (e) => {
     saveState((s) => ({ ...s, stepMode: e.target.checked }), { replace: true });
   };
   panel.querySelector('#trb-auto').onchange = (e) => setAuto(e.target.checked);
-  panel.querySelector('#trb-autob').onchange = (e) => {
-    saveState((s) => ({ ...s, autoBlockOnly: e.target.checked }), { replace: true });
-    msg(state.autoBlockOnly ? '自動模式切換為：只封鎖（不檢舉）' : '自動模式切換為：檢舉＋封鎖', 'info');
-  };
+  for (const id of ['#trb-automode-b', '#trb-automode-rb']) {
+    panel.querySelector(id).onchange = (e) => {
+      if (state.auto) {
+        render();
+        msg('自動執行中，動作已鎖定；請先停止自動再更改', 'warn');
+        return;
+      }
+      if (!e.target.checked) return;
+      const blockOnly = e.target.value === 'block';
+      saveState((s) => ({ ...s, autoBlockOnly: blockOnly }), { replace: true });
+      render();
+      msg(`下次開啟自動時將執行：${describeAutoMode(blockOnly ? 'block' : 'report_block')}`, 'info');
+    };
+  }
   panel.querySelector('#trb-auto-reason').onchange = (e) => {
+    if (state.auto) {
+      render();
+      msg('自動執行中，理由匹配設定已鎖定；請先停止自動再更改', 'warn');
+      return;
+    }
     saveState((s) => ({ ...s, autoMatchReason: e.target.checked }), { replace: true });
     render();
     msg(state.autoMatchReason ? '已開啟依備註自動匹配理由' : '已關閉依備註自動匹配理由', 'info');
@@ -4579,6 +4866,9 @@
         maxConsecutiveFailures: state.maxConsecutiveFailures,
       },
       lastError: lastErrorSummary || null,
+      hidden: document.hidden,
+      hiddenBoost: { install: hiddenBoostInstallMode, frames: readHiddenBoostFrames() },
+      autoSession: state.auto ? normalizeAutoSession(state.autoSession) : null,
     };
     const text = JSON.stringify(info, null, 2);
     try {
@@ -4627,17 +4917,26 @@
       }
     }
     const time = new Date().toTimeString().slice(0, 8);
-    const logText = on ? '開啟自動連續模式（支援背景分頁）' : `停止自動連續模式${reasonMsg ? `（${reasonMsg}）` : ''}`;
+    // 開啟時快照使用者選擇並鎖定到停止為止；已在執行中則沿用原快照
+    const session = on ? (state.auto && normalizeAutoSession(state.autoSession)) || buildAutoSession(state) : null;
+    const modeText = session ? `：${describeAutoMode(session.mode)}` : '';
+    const logText = on
+      ? `開啟自動連續模式${modeText}（鎖定至停止，支援背景分頁）`
+      : `停止自動連續模式${reasonMsg ? `（${reasonMsg}）` : ''}`;
     saveState((s) => ({
       ...s,
       auto: on,
+      autoSession: session,
       consecutiveFailures: on ? 0 : s.consecutiveFailures,
       autoLock: !on && s.autoLock?.tabId === TAB_ID ? null : s.autoLock,
       logs: [...(s.logs || []), { time, level: on ? 'info' : 'warn', text: logText }].slice(-MAX_LOGS),
     }), { replace: true });
     syncBgKeepAlive();
     render();
-    msg(reasonMsg || (on ? '自動模式已開啟（背景分頁會持續執行，Esc 停）' : '自動模式已停止'), on ? 'info' : 'warn');
+    msg(
+      reasonMsg || (on ? `自動模式已開啟${modeText}（已鎖定至停止，Esc 停）` : '自動模式已停止'),
+      on ? 'info' : 'warn'
+    );
   }
 
   function recordDone(
@@ -4705,9 +5004,19 @@
     return { status: blockRes.status, text };
   }
 
-  async function run(withReport) {
+  async function run(withReport, { fromAuto = false } = {}) {
     const h = currentHandle();
     if (!storageHydrated || !state.enabled || busy || grabbingFans || !h) return;
+
+    // 自動執行期間：動作只能來自鎖定的 autoSession；手動按鈕／快捷鍵一律拒絕，避免混入不同動作
+    if (state.auto && !fromAuto) {
+      msg(`自動執行中（鎖定：${describeAutoMode(resolveAutoAction(state).mode)}），請先停止自動再手動操作`, 'warn');
+      return;
+    }
+    if (fromAuto) {
+      if (!state.auto) return;
+      withReport = resolveAutoAction(state).withReport;
+    }
 
     if (isOwnProfilePage(h)) {
       msg('這是你自己的帳號，已自動保護禁止操作', 'warn');
@@ -4755,6 +5064,7 @@
     // 跨分頁互斥鎖（僅讀 <2KB meta 進行樂觀 CAS 驗證，絕不觸碰 10,000 筆佇列）
     busy = true;
     syncBgKeepAlive();
+    setHiddenTabBoost(true);
     let lockAcquired = false;
     let lockHeartbeat = null;
 
@@ -4785,8 +5095,9 @@
       lastLockHeartbeatAt = Date.now();
 
       const item = getQueueItemByHandle(h);
-      const chosenReasonId =
-        state.autoMatchReason && item?.note
+      const chosenReasonId = fromAuto
+        ? resolveAutoAction(state, item?.note || '').reasonId
+        : state.autoMatchReason && item?.note
           ? inferReasonFromNote(item.note, state.reason)
           : resolveReason(state.reason).id;
 
@@ -4892,6 +5203,7 @@
       clearStepPrompt(false);
       setStage(0);
       busy = false;
+      setHiddenTabBoost(false);
       if (lockAcquired) releaseOwnedTabLock();
       syncBgKeepAlive();
       render();
@@ -5140,7 +5452,7 @@
       return;
     }
 
-    run(!state.autoBlockOnly);
+    run(null, { fromAuto: true });
   }
 
   // 輕量頁面 MutationObserver：背景或前景頁剛從 loading 渲染出個人主頁時即時喚醒 autoTick（免等下一個 tick）

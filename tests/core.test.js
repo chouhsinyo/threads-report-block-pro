@@ -935,3 +935,143 @@ test('v2.4.3: decideReportWizardAction handles underage info page, shortened sub
 
 
 
+
+// ---------------------------------------------------------------------------
+// v2.5.0: auto-mode action is locked at start (autoSession) until stopped
+// ---------------------------------------------------------------------------
+test('autoSession snapshots the chosen action at start and ignores later preference changes', () => {
+  const started = core.migrateState({ auto: true, autoBlockOnly: false, reason: 'spam', autoMatchReason: true });
+  assert.equal(started.autoSession.mode, 'report_block');
+  assert.equal(started.autoSession.reason, 'spam');
+  assert.equal(core.resolveAutoAction(started).withReport, true);
+
+  // User flips the preference / reason mid-run (other tab, popup, stale checkbox): locked action must not change
+  const flipped = core.migrateState({ ...started, autoBlockOnly: true, reason: core.REASONS[0].id, autoMatchReason: false });
+  assert.equal(flipped.autoSession.mode, 'report_block');
+  assert.equal(core.resolveAutoAction(flipped).withReport, true);
+  assert.equal(core.resolveAutoAction(flipped).reasonId, 'spam');
+
+  // Note-based reason inference uses the locked autoMatchReason, not the live one
+  const inferred = core.resolveAutoAction(flipped, '詐騙帳號');
+  assert.equal(inferred.reasonId, core.inferReasonFromNote('詐騙帳號', 'spam'));
+
+  // Stopping clears the lock; next start re-snapshots from the current preference
+  const stopped = core.migrateState({ ...flipped, auto: false });
+  assert.equal(stopped.autoSession, null);
+  const restarted = core.migrateState({ ...stopped, auto: true, autoSession: null });
+  assert.equal(restarted.autoSession.mode, 'block');
+  assert.equal(core.resolveAutoAction(restarted).withReport, false);
+});
+
+test('autoSession defaults to block-only, survives meta round-trip, and is dropped when disabled', () => {
+  const s = core.migrateState({ auto: true });
+  assert.equal(s.autoSession.mode, 'block');
+  const meta = core.extractMetaState(s);
+  assert.deepEqual(meta.autoSession, s.autoSession);
+  const off = core.extractMetaState(core.migrateState({ ...s, auto: false }));
+  assert.equal(off.autoSession, null);
+  const disabled = core.migrateState({ ...s, enabled: false });
+  assert.equal(disabled.auto, false);
+  assert.equal(disabled.autoSession, null);
+  assert.equal(core.normalizeAutoSession({ mode: 'evil' }), null);
+  assert.equal(core.describeAutoMode('report_block'), '檢舉＋封鎖');
+  assert.equal(core.describeAutoMode('block'), '只封鎖');
+});
+
+test('parseBackupJson never restores a running auto session', () => {
+  const backup = core.serializeBackupJson(core.migrateState({ auto: true, autoBlockOnly: false }));
+  const restored = core.parseBackupJson(backup, core.defaultState());
+  assert.equal(restored.auto, false);
+  assert.equal(restored.autoSession, null);
+});
+
+// ---------------------------------------------------------------------------
+// v2.5.0: hidden-tab rAF boost shim (page MAIN world)
+// ---------------------------------------------------------------------------
+function makeFakePage({ hidden = true } = {}) {
+  const attrs = new Map();
+  const nativeCalls = [];
+  const doc = {
+    hidden,
+    documentElement: {
+      getAttribute: (k) => (attrs.has(k) ? attrs.get(k) : null),
+      setAttribute: (k, v) => attrs.set(k, String(v)),
+      removeAttribute: (k) => attrs.delete(k),
+    },
+    listeners: {},
+    addEventListener(type, fn) {
+      this.listeners[type] = fn;
+    },
+  };
+  // Unref'd ports so the test runner can exit (a live MessagePort keeps Node's event loop alive)
+  class UnrefMessageChannel extends MessageChannel {
+    constructor() {
+      super();
+      queueMicrotask(() => {
+        this.port1.unref?.();
+        this.port2.unref?.();
+      });
+    }
+  }
+  const win = {
+    MessageChannel: UnrefMessageChannel,
+    performance,
+    requestAnimationFrame: (cb) => {
+      nativeCalls.push(cb);
+      return nativeCalls.length;
+    },
+    cancelAnimationFrame: () => {},
+  };
+  return { win, doc, attrs, nativeCalls };
+}
+
+const tick = () => new Promise((r) => setTimeout(r, 40));
+
+test('hidden-tab boost runs rAF callbacks only while boosted and hidden, then hands back to native rAF', async () => {
+  const { win, doc, attrs, nativeCalls } = makeFakePage({ hidden: true });
+  const api = core.installHiddenTabBoost(win, doc);
+  assert.ok(api);
+  assert.equal(core.installHiddenTabBoost(win, doc), api, 'idempotent install');
+
+  // Not boosted: goes to native rAF (which never fires in a hidden tab)
+  win.requestAnimationFrame(() => {});
+  assert.equal(nativeCalls.length, 1);
+
+  // Boosted + hidden: served by the shim
+  attrs.set('data-trb-boost', String(Date.now() + 5000));
+  let ran = 0;
+  win.requestAnimationFrame((t) => {
+    assert.equal(typeof t, 'number');
+    ran += 1;
+  });
+  const cancelled = win.requestAnimationFrame(() => {
+    ran += 100;
+  });
+  win.cancelAnimationFrame(cancelled);
+  await tick();
+  assert.equal(ran, 1);
+  assert.ok(api.stats.boostedFrames >= 1);
+  assert.equal(attrs.get('data-trb-boost-frames'), '1');
+
+  // Expired boost: pending callbacks are handed to native rAF instead of being lost
+  attrs.set('data-trb-boost', String(Date.now() - 1));
+  win.requestAnimationFrame(() => {});
+  assert.equal(nativeCalls.length, 2);
+
+  // Visible tab: never boosted even with a fresh attribute
+  doc.hidden = false;
+  attrs.set('data-trb-boost', String(Date.now() + 5000));
+  win.requestAnimationFrame(() => {});
+  assert.equal(nativeCalls.length, 3);
+});
+
+test('extension page-shim.js is generated from installHiddenTabBoost and declared as a MAIN-world content script', () => {
+  const shim = fs.readFileSync(path.join(__dirname, '..', 'extension', 'page-shim.js'), 'utf8');
+  assert.ok(shim.includes(core.installHiddenTabBoost.toString()));
+  const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'extension', 'manifest.json'), 'utf8'));
+  const mainEntry = manifest.content_scripts.find((c) => c.world === 'MAIN');
+  assert.ok(mainEntry, 'MAIN world entry missing');
+  assert.deepEqual(mainEntry.js, ['page-shim.js']);
+  assert.equal(mainEntry.run_at, 'document_start');
+  assert.ok(Number(manifest.minimum_chrome_version) >= 111, 'world:MAIN needs Chrome 111+');
+});
