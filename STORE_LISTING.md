@@ -12,7 +12,7 @@
 npm run build:ext
 ```
 完成後會在 `dist/` 產出：
-- `dist/threads-report-block-pro-v2.5.2.zip`
+- `dist/threads-report-block-pro-v2.5.3.zip`
 - `dist/threads-report-block-pro-extension.zip`
 
 ## 二、Chrome Web Store 商店表單建議填寫內容

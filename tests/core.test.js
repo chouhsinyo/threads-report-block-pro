@@ -1138,3 +1138,220 @@ test('classifyAddedMenuNode keeps menu portals separate from lazily loaded posts
   assert.equal(core.classifyAddedMenuNode(root, main, buckets), 'skip');
   assert.equal(core.classifyAddedMenuNode({ nodeType: 3 }, main, buckets), 'skip');
 });
+
+// ---------------------------------------------------------------------------
+// v2.5.3: comprehensive de-identified cross-tab debug report
+// ---------------------------------------------------------------------------
+test('v2.5.3: sanitizeDebugText and sanitizePathname strip handles, post IDs, and query strings', () => {
+  assert.equal(
+    core.sanitizeDebugText('失敗：@bad_user.1 在 https://www.threads.com/@victim_99/post/Cxyz123?hl=zh-tw 發生錯誤'),
+    '失敗：@<handle> 在 https://threads.com/@<handle>/post/<id> 發生錯誤'
+  );
+  assert.equal(
+    core.sanitizeDebugText('已檢舉 https://threads.net/@alice.tw 並重試 @bob_2'),
+    '已檢舉 https://threads.com/@<handle> 並重試 @<handle>'
+  );
+  assert.equal(core.sanitizePathname('/@alice.tw'), '/@<handle>');
+  assert.equal(core.sanitizePathname('/@alice.tw/replies'), '/@<handle>/replies');
+  assert.equal(core.sanitizePathname('/@alice.tw/post/C9Ab_1?xmt=1'), '/@<handle>/post/<id>');
+  assert.equal(core.sanitizePathname('/'), '/');
+});
+
+test('v2.5.3: summarizeUserAgent extracts coarse browser and OS without device fingerprint', () => {
+  assert.equal(
+    core.summarizeUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.6998.89 Safari/537.36'),
+    'Chrome/134 (Windows)'
+  );
+  assert.equal(
+    core.summarizeUserAgent('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36 Edg/134.0.0.0'),
+    'Edge/134 (macOS)'
+  );
+  assert.equal(
+    core.summarizeUserAgent('Mozilla/5.0 (X11; Linux x86_64; rv:136.0) Gecko/20100101 Firefox/136.0'),
+    'Firefox/136 (Linux)'
+  );
+  assert.equal(core.summarizeUserAgent(''), 'unknown');
+});
+
+test('v2.5.3: mergeFailureSnapshots merges legacy & cross-tab snapshots, deduplicates, sorts chronologically, and caps length', () => {
+  const legacySnap = {
+    at: '2026-12-07T05:00:00.000Z',
+    version: '2.5.2',
+    error: '點了 ⋯ 失敗 @secret_acc',
+    hiddenAtFailure: true,
+    shimInstalled: true,
+    boostAttrActive: true,
+    frames: 12,
+    attempts: ['更多標籤(80)·背景·浮層0/貼文4'],
+  };
+  const retrySnap = {
+    at: '2026-12-07T05:01:00.000Z',
+    version: '2.5.3',
+    tabSessionId: 'ts_bg_tab',
+    phase: 'retry',
+    attempt: 1,
+    maxAttempts: 2,
+    stageCode: 1,
+    mode: 'report_block',
+    reason: 'age',
+    fromAuto: true,
+    alreadyReported: false,
+    durationMs: 6100,
+    error: '選單逾時',
+    hiddenAtFailure: true,
+    shimInstalled: true,
+    boostAttrActive: true,
+    frames: 30,
+    bgKeepAlive: { connected: true, tickCount: 18, lastTickAgoMs: 250, reconnects: 0 },
+  };
+  const finalSnap = { ...retrySnap, at: '2026-12-07T05:01:10.000Z', phase: 'final', attempt: 2, stageCode: 3 };
+
+  const merged = core.mergeFailureSnapshots([finalSnap, legacySnap], [retrySnap, finalSnap], 10);
+  assert.equal(merged.length, 3);
+  assert.equal(merged[0].at, '2026-12-07T05:00:00.000Z');
+  assert.equal(merged[0].error.includes('secret_acc'), false);
+  assert.equal(merged[0].error.includes('@<handle>'), true);
+  assert.equal(merged[1].phase, 'retry');
+  assert.equal(merged[1].stage, 'open_menu');
+  assert.equal(merged[2].phase, 'final');
+  assert.equal(merged[2].stage, 'block');
+
+  const capped = core.mergeFailureSnapshots(merged, [], 2);
+  assert.equal(capped.length, 2);
+  assert.equal(capped[0].phase, 'retry');
+  assert.equal(capped[1].phase, 'final');
+});
+
+test('v2.5.3: summarizeAutoLockForDebug redacts handle and handles expiry & tab ownership', () => {
+  const now = 10_000;
+  const selfLock = core.summarizeAutoLockForDebug({ tabId: 'tab_a', handle: 'private_handle', expiresAt: 25_000 }, 'tab_a', now);
+  assert.deepEqual(selfLock, { heldBySelf: true, heldByOther: false, expiresInMs: 15_000 });
+  assert.equal(Object.prototype.hasOwnProperty.call(selfLock, 'handle'), false);
+
+  const otherLock = core.summarizeAutoLockForDebug({ tabId: 'tab_b', handle: 'private_handle', expiresAt: 20_000 }, 'tab_a', now);
+  assert.deepEqual(otherLock, { heldBySelf: false, heldByOther: true, expiresInMs: 10_000 });
+
+  assert.equal(core.summarizeAutoLockForDebug({ tabId: 'tab_a', handle: 'x', expiresAt: 9_999 }, 'tab_a', now), null);
+  assert.equal(core.summarizeAutoLockForDebug(null, 'tab_a', now), null);
+});
+
+test('v2.5.3: buildDebugReport produces complete schema v2 payload with cross-tab failures, sanitized logs, and zero PII', () => {
+  const now = Date.parse('2026-12-07T06:00:00.000Z');
+  const session = core.buildAutoSession({ autoBlockOnly: false, reason: 'age', autoMatchReason: false }, now - 60_000, 'ts_owner');
+  const st = core.migrateState({
+    auto: true,
+    autoBlockOnly: false,
+    reason: 'age',
+    autoSession: session,
+    whitelist: ['friend_one', 'friend_two'],
+    queue: [{ handle: 'target_acc', note: '敏感備註', addedAt: now }],
+    done: { target_acc: { status: 'failed', text: '失敗：@target_acc', at: now - 5000 } },
+    consecutiveFailures: 1,
+    lastAction: now - 3000,
+    nextCooldownMs: 10_000,
+    actionTimestamps: [now - 3000, now - 20_000],
+    autoLock: { tabId: 'tab_owner', handle: 'target_acc', expiresAt: now + 30_000 },
+    logs: [
+      { time: '13:59:50', level: 'warn', text: '@target_acc 第 1 次失敗（選單逾時），1.2 秒後自動重試…' },
+      { time: '13:59:55', level: 'err', text: '@target_acc 失敗（連敗 1/3）：https://www.threads.com/@target_acc/post/Abc999' },
+    ],
+  });
+
+  const report = core.buildDebugReport({
+    now,
+    version: '2.5.3',
+    runtime: 'chrome_extension',
+    lang: 'zh-Hant',
+    host: 'www.threads.com',
+    pathname: '/@viewer_self/replies',
+    pageState: 'non_profile',
+    viewport: '2048x983',
+    dpr: 1.5,
+    visibilityState: 'visible',
+    hidden: false,
+    userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/134.0.0.0 Safari/537.36',
+    tabId: 'tab_viewer',
+    tabSessionId: 'ts_viewer',
+    storageHydrated: true,
+    busy: false,
+    grabbingFans: false,
+    currentStage: 0,
+    pendingJump: false,
+    bgKeepAlive: { supported: true, shouldMaintain: false, connected: false, tickCount: 0, lastTickAgoMs: null, reconnects: 0 },
+    hiddenBoost: { install: 'extension_main_world', shimInstalled: true, boostAttrActive: false, frames: 0 },
+    domSnapshot: { menuCandidates: ['更多標籤(80)'], dialogCount: 0, menuItemCount: 0, hasMain: true, alreadyBlocked: false },
+    state: st,
+    lastError: '失敗：@target_acc',
+    lastMenuAttempts: [],
+    recentFailures: [
+      {
+        at: '2026-12-07T05:59:50.000Z',
+        version: '2.5.3',
+        tabSessionId: 'ts_owner',
+        phase: 'retry',
+        attempt: 1,
+        maxAttempts: 2,
+        stageCode: 1,
+        mode: 'report_block',
+        reason: 'age',
+        fromAuto: true,
+        alreadyReported: false,
+        durationMs: 6200,
+        error: '點了 ⋯ 沒出現選單 @target_acc',
+        hiddenAtFailure: true,
+        shimInstalled: true,
+        boostAttrActive: true,
+        frames: 45,
+        bgKeepAlive: { connected: true, tickCount: 22, lastTickAgoMs: 310, reconnects: 0 },
+        attempts: ['更多標籤(80)·背景·浮層0/貼文3'],
+      },
+      {
+        at: '2026-12-07T05:59:55.000Z',
+        version: '2.5.3',
+        tabSessionId: 'ts_owner',
+        phase: 'final',
+        attempt: 2,
+        maxAttempts: 2,
+        stageCode: 1,
+        mode: 'report_block',
+        reason: 'age',
+        fromAuto: true,
+        alreadyReported: false,
+        durationMs: 6400,
+        error: '點了 ⋯ 沒出現選單 @target_acc',
+        hiddenAtFailure: true,
+        shimInstalled: true,
+        boostAttrActive: true,
+        frames: 89,
+        bgKeepAlive: { connected: true, tickCount: 38, lastTickAgoMs: 280, reconnects: 0 },
+        attempts: ['更多標籤(80)·背景·浮層0/貼文0'],
+      },
+    ],
+  });
+
+  assert.equal(report.reportSchema, 2);
+  assert.equal(report.environment.pathType, '/@<handle>/replies');
+  assert.equal(report.environment.userAgent, 'Chrome/134 (Windows)');
+  assert.equal(report.tab.isAutoOwnerTab, false);
+  assert.equal(report.tab.isAutoOwnedByOtherTab, true);
+  assert.equal(report.settings.whitelistCount, 2);
+  assert.equal(report.riskState.cooldownRemainingSec, 7);
+  assert.equal(report.riskState.recentHourActions, 2);
+  assert.equal(report.riskState.autoLock.heldByOther, true);
+  assert.equal(report.failureSummary.total, 2);
+  assert.equal(report.failureSummary.retryCount, 1);
+  assert.equal(report.failureSummary.finalCount, 1);
+  assert.equal(report.failureSummary.hiddenCount, 2);
+  assert.equal(report.failureSummary.byStage.open_menu, 2);
+  assert.equal(report.lastFailure.phase, 'final');
+  assert.equal(report.lastFailure.frames, 89);
+  assert.equal(report.recentFailures.length, 2);
+  assert.equal(report.recentLogs.length, 2);
+
+  // Strict PII check: no handle, whitelist name, post ID, or user note may appear anywhere in JSON output
+  const serialized = JSON.stringify(report);
+  for (const forbidden of ['target_acc', 'viewer_self', 'friend_one', 'friend_two', '敏感備註', 'Abc999']) {
+    assert.equal(serialized.includes(forbidden), false, `Debug report leaked forbidden text: ${forbidden}`);
+  }
+});
+

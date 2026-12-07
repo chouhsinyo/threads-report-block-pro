@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Threads 檢舉＋封鎖小幫手 Pro
 // @namespace    chouhsinyo/threads-report-block-pro
-// @version      2.5.2
+// @version      2.5.3
 // @description  全新設計的 Threads 網頁版封鎖＋檢舉工作台（預設為只封鎖模式，支援背景分頁持續執行）：一鍵開關啟用/停用、Shadow DOM 隔離介面、信心分數選單定位、狀態機檢舉引擎、MutationObserver 即時偵測與分片低記憶體儲存、自動重試與封鎖驗證、白名單與本人帳號保護、風控熔斷與多語系支援。
 // @icon         data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0Ij48ZGVmcz48bGluZWFyR3JhZGllbnQgaWQ9ImJnIiB4MT0iMCIgeTE9IjAiIHgyPSIxIiB5Mj0iMSI+PHN0b3Agb2Zmc2V0PSIwJSIgc3RvcC1jb2xvcj0iIzFmMjIyOCIvPjxzdG9wIG9mZnNldD0iMTAwJSIgc3RvcC1jb2xvcj0iIzExMTIxNiIvPjwvbGluZWFyR3JhZGllbnQ+PGxpbmVhckdyYWRpZW50IGlkPSJzaGllbGQiIHgxPSIwIiB5MT0iMCIgeDI9IjEiIHkyPSIxIj48c3RvcCBvZmZzZXQ9IjAlIiBzdG9wLWNvbG9yPSIjZmY2YjZiIi8+PHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjYzkyYTJhIi8+PC9saW5lYXJHcmFkaWVudD48L2RlZnM+PHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTQiIGZpbGw9InVybCgjYmcpIi8+PHBhdGggZD0iTTMyIDhMNTIgMTZWMzFDNTIgNDQuMiA0My40IDUzLjYgMzIgNTdDMjAuNiA1My42IDEyIDQ0LjIgMTIgMzFWMTZMMzIgOFoiIGZpbGw9InVybCgjc2hpZWxkKSIvPjxjaXJjbGUgY3g9IjMyIiBjeT0iMzEiIHI9IjExIiBmaWxsPSJub25lIiBzdHJva2U9IiNmZmZmZmYiIHN0cm9rZS13aWR0aD0iNC4yIi8+PGxpbmUgeDE9IjI0LjUiIHkxPSIzOC41IiB4Mj0iMzkuNSIgeTI9IjIzLjUiIHN0cm9rZT0iI2ZmZmZmZiIgc3Ryb2tlLXdpZHRoPSI0LjIiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPjwvc3ZnPg==
 // @downloadURL  https://github.com/chouhsinyo/threads-report-block-pro/raw/main/threads-report-block-pro.user.js
@@ -22,11 +22,12 @@
 (function () {
   'use strict';
 
-  const VERSION = '2.5.2';
+  const VERSION = '2.5.3';
   const META_STORAGE_KEY = 'trb_pro_meta_v3';
   const QUEUE_STORAGE_KEY = 'trb_pro_queue_v3';
   const DONE_BUCKET_PREFIX = 'trb_pro_done_b';
   const DONE_BUCKET_COUNT = 32;
+  const DIAG_STORAGE_KEY = 'trb_pro_diag_v1';
   const STORAGE_KEY = 'trb_pro_state_v2';
   const LEGACY_STORAGE_KEYS = ['state_v2', 'state'];
   const MIN_COOLDOWN_SEC = 5;
@@ -37,6 +38,9 @@
   const DEFAULT_AUTO_RETRIES = 1;
   const DEFAULT_HOURLY_SOFT_LIMIT = 60;
   const MAX_LOGS = 60;
+  const MAX_RECENT_FAILURES = 10;
+  const MAX_DEBUG_LOGS = 25;
+  const STAGE_NAMES = ['idle', 'open_menu', 'report', 'block', 'verify'];
 
   // =========================================================================
   // 1. 多語系字典（繁中 / 簡中 / 英文）與檢舉理由設定
@@ -1560,11 +1564,303 @@
     return merged;
   }
 
+  function stageCodeToName(code) {
+    const idx = Number(code);
+    if (!Number.isInteger(idx) || idx < 0 || idx >= STAGE_NAMES.length) return 'idle';
+    return STAGE_NAMES[idx];
+  }
+
+  function sanitizeDebugText(text, maxLen = 600) {
+    if (text === null || text === undefined) return '';
+    let s = String(text);
+    // 先把完整 Threads URL 去識別化，避免殘留 handle、貼文 ID 或查詢參數
+    s = s.replace(
+      /https?:\/\/(?:www\.)?threads\.(?:com|net)\/@[A-Za-z0-9._-]+(\/post\/[A-Za-z0-9_-]+)?(?:\/[^\s?#]*)?(?:\?[^\s#]*)?(?:#[^\s]*)?/gi,
+      (_m, postPart) => (postPart ? 'https://threads.com/@<handle>/post/<id>' : 'https://threads.com/@<handle>')
+    );
+    s = s.replace(/\/@[A-Za-z0-9._-]+/g, '/@<handle>');
+    s = s.replace(/\/post\/[A-Za-z0-9_-]+/g, '/post/<id>');
+    s = s.replace(/@(?!<handle>)[A-Za-z0-9._]+/g, '@<handle>');
+    if (maxLen > 0 && s.length > maxLen) {
+      return `${s.slice(0, Math.max(1, maxLen - 1))}…`;
+    }
+    return s;
+  }
+
+  function sanitizePathname(pathname) {
+    const raw = typeof pathname === 'string' && pathname ? pathname.split(/[?#]/)[0] : '/';
+    const cleaned = raw
+      .replace(/\/@[A-Za-z0-9._-]+/g, '/@<handle>')
+      .replace(/\/post\/[A-Za-z0-9_-]+/g, '/post/<id>');
+    return cleaned || '/';
+  }
+
+  function summarizeUserAgent(ua) {
+    const s = typeof ua === 'string' ? ua : '';
+    if (!s) return 'unknown';
+    let browser = 'Unknown';
+    const edge = s.match(/Edg\/(\d+)/);
+    const opr = s.match(/OPR\/(\d+)/);
+    const chrome = s.match(/Chrome\/(\d+)/);
+    const firefox = s.match(/Firefox\/(\d+)/);
+    const safari = s.match(/Version\/(\d+)[^\s]*\s+Safari\//);
+    if (edge) browser = `Edge/${edge[1]}`;
+    else if (opr) browser = `Opera/${opr[1]}`;
+    else if (chrome) browser = `Chrome/${chrome[1]}`;
+    else if (firefox) browser = `Firefox/${firefox[1]}`;
+    else if (safari) browser = `Safari/${safari[1]}`;
+
+    let os = 'Other';
+    if (/Windows/i.test(s)) os = 'Windows';
+    else if (/CrOS/i.test(s)) os = 'ChromeOS';
+    else if (/Android/i.test(s)) os = 'Android';
+    else if (/iPhone|iPad|iPod/i.test(s)) os = 'iOS';
+    else if (/Mac OS X|Macintosh/i.test(s)) os = 'macOS';
+    else if (/Linux/i.test(s)) os = 'Linux';
+    return `${browser} (${os})`;
+  }
+
+  function sanitizeDebugLogs(logs, limit = MAX_DEBUG_LOGS) {
+    if (!Array.isArray(logs) || !logs.length) return [];
+    const n = Math.max(0, Number(limit) || MAX_DEBUG_LOGS);
+    return logs
+      .slice(-n)
+      .filter((entry) => entry && typeof entry === 'object')
+      .map((entry) => ({
+        time: typeof entry.time === 'string' ? entry.time.slice(0, 16) : '',
+        level: typeof entry.level === 'string' ? entry.level.slice(0, 12) : 'info',
+        text: sanitizeDebugText(entry.text || '', 400),
+      }));
+  }
+
+  function normalizeFailureSnapshot(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const error = sanitizeDebugText(raw.error || '', 600);
+    if (!error) return null;
+    const stageCode = Number.isInteger(Number(raw.stageCode)) ? Number(raw.stageCode) : null;
+    const stage =
+      typeof raw.stage === 'string' && raw.stage
+        ? raw.stage.slice(0, 24)
+        : stageCode !== null
+          ? stageCodeToName(stageCode)
+          : 'unknown';
+    const bgRaw = raw.bgKeepAlive && typeof raw.bgKeepAlive === 'object' ? raw.bgKeepAlive : null;
+    return {
+      at: typeof raw.at === 'string' && raw.at ? raw.at.slice(0, 40) : new Date(0).toISOString(),
+      version: typeof raw.version === 'string' ? raw.version.slice(0, 24) : '',
+      tabSessionId: typeof raw.tabSessionId === 'string' ? raw.tabSessionId.slice(0, 64) : '',
+      phase: typeof raw.phase === 'string' && raw.phase ? raw.phase.slice(0, 24) : 'final',
+      attempt: Number.isFinite(Number(raw.attempt)) && Number(raw.attempt) > 0 ? Math.round(Number(raw.attempt)) : null,
+      maxAttempts:
+        Number.isFinite(Number(raw.maxAttempts)) && Number(raw.maxAttempts) > 0
+          ? Math.round(Number(raw.maxAttempts))
+          : null,
+      stage,
+      stageCode,
+      mode: typeof raw.mode === 'string' && raw.mode ? raw.mode.slice(0, 24) : null,
+      reason: typeof raw.reason === 'string' && raw.reason ? raw.reason.slice(0, 32) : null,
+      fromAuto: typeof raw.fromAuto === 'boolean' ? raw.fromAuto : null,
+      alreadyReported: typeof raw.alreadyReported === 'boolean' ? raw.alreadyReported : null,
+      durationMs:
+        Number.isFinite(Number(raw.durationMs)) && Number(raw.durationMs) >= 0
+          ? Math.round(Number(raw.durationMs))
+          : null,
+      pageState: typeof raw.pageState === 'string' && raw.pageState ? raw.pageState.slice(0, 32) : null,
+      viewport: typeof raw.viewport === 'string' && raw.viewport ? raw.viewport.slice(0, 32) : null,
+      menuCandidates: Array.isArray(raw.menuCandidates)
+        ? raw.menuCandidates.slice(0, 6).map((x) => sanitizeDebugText(x, 80))
+        : [],
+      error,
+      errorName: typeof raw.errorName === 'string' && raw.errorName ? raw.errorName.slice(0, 40) : 'Error',
+      hiddenAtFailure: Boolean(raw.hiddenAtFailure),
+      visibilityState:
+        typeof raw.visibilityState === 'string' && raw.visibilityState
+          ? raw.visibilityState.slice(0, 24)
+          : raw.hiddenAtFailure
+            ? 'hidden'
+            : 'visible',
+      shimInstalled: Boolean(raw.shimInstalled),
+      boostAttrActive: Boolean(raw.boostAttrActive),
+      frames: Number.isFinite(Number(raw.frames)) ? Math.max(0, Math.round(Number(raw.frames))) : 0,
+      bgKeepAlive: bgRaw
+        ? {
+            connected: Boolean(bgRaw.connected),
+            tickCount: Number.isFinite(Number(bgRaw.tickCount)) ? Math.max(0, Math.round(Number(bgRaw.tickCount))) : 0,
+            lastTickAgoMs:
+              bgRaw.lastTickAgoMs !== null && bgRaw.lastTickAgoMs !== undefined && Number.isFinite(Number(bgRaw.lastTickAgoMs))
+                ? Math.max(0, Math.round(Number(bgRaw.lastTickAgoMs)))
+                : null,
+            reconnects: Number.isFinite(Number(bgRaw.reconnects)) ? Math.max(0, Math.round(Number(bgRaw.reconnects))) : 0,
+          }
+        : null,
+      attempts: Array.isArray(raw.attempts)
+        ? raw.attempts.slice(0, 5).map((x) => sanitizeDebugText(x, 120))
+        : [],
+    };
+  }
+
+  function mergeFailureSnapshots(existingList, incomingList, maxCount = MAX_RECENT_FAILURES) {
+    const toArray = (v) => (Array.isArray(v) ? v : v && typeof v === 'object' ? [v] : []);
+    const combined = [...toArray(existingList), ...toArray(incomingList)];
+    const dedup = new Map();
+    for (let i = 0; i < combined.length; i += 1) {
+      const snap = normalizeFailureSnapshot(combined[i]);
+      if (!snap) continue;
+      const key = `${snap.at}|${snap.tabSessionId}|${snap.phase}|${snap.attempt ?? ''}|${snap.stage}|${snap.error}`;
+      dedup.set(key, snap);
+    }
+    const sorted = [...dedup.values()].sort((a, b) => {
+      const ta = Date.parse(a.at) || 0;
+      const tb = Date.parse(b.at) || 0;
+      return ta - tb;
+    });
+    const limit = Math.max(1, Number(maxCount) || MAX_RECENT_FAILURES);
+    return sorted.slice(-limit);
+  }
+
+  function summarizeAutoLockForDebug(autoLock, currentTabId, now = Date.now()) {
+    if (!autoLock || typeof autoLock !== 'object') return null;
+    const expiresAt = Number(autoLock.expiresAt) || 0;
+    if (expiresAt <= now) return null;
+    const holderTabId = typeof autoLock.tabId === 'string' ? autoLock.tabId : '';
+    return {
+      heldBySelf: Boolean(currentTabId && holderTabId && holderTabId === currentTabId),
+      heldByOther: Boolean(holderTabId && holderTabId !== currentTabId),
+      expiresInMs: Math.max(0, Math.round(expiresAt - now)),
+    };
+  }
+
+  function buildFailureSummary(failures) {
+    const list = Array.isArray(failures) ? failures : [];
+    const byStage = {};
+    let finalCount = 0;
+    let retryCount = 0;
+    let rateLimitCount = 0;
+    let grabCount = 0;
+    let hiddenCount = 0;
+    for (let i = 0; i < list.length; i += 1) {
+      const f = list[i];
+      if (!f) continue;
+      const st = f.stage || 'unknown';
+      byStage[st] = (byStage[st] || 0) + 1;
+      if (f.phase === 'retry') retryCount += 1;
+      else if (f.phase === 'rate_limit') rateLimitCount += 1;
+      else if (f.phase === 'grab_followers') grabCount += 1;
+      else finalCount += 1;
+      if (f.hiddenAtFailure) hiddenCount += 1;
+    }
+    return {
+      total: list.length,
+      finalCount,
+      retryCount,
+      rateLimitCount,
+      grabCount,
+      hiddenCount,
+      byStage,
+    };
+  }
+
+  function buildDebugReport(ctx = {}) {
+    const now = Number.isFinite(Number(ctx.now)) ? Number(ctx.now) : Date.now();
+    const st = ctx.state && typeof ctx.state === 'object' ? ctx.state : defaultState();
+    const recentFailures = mergeFailureSnapshots([], ctx.recentFailures || [], MAX_RECENT_FAILURES);
+    const lastFailure = recentFailures.length ? recentFailures[recentFailures.length - 1] : null;
+    const cooldownMs = Number(st.nextCooldownMs) || (Number(st.cooldownMinSec) || DEFAULT_COOLDOWN_MIN_SEC) * 1000;
+    const cooldownRemainingSec = Math.max(0, Math.ceil(((Number(st.lastAction) || 0) + cooldownMs - now) / 1000));
+    const recentHourActions = Array.isArray(st.actionTimestamps)
+      ? st.actionTimestamps.filter((ts) => Number.isFinite(ts) && now - ts < 3600 * 1000).length
+      : 0;
+    const tabSessionId = typeof ctx.tabSessionId === 'string' ? ctx.tabSessionId : '';
+    const autoSession = st.auto ? normalizeAutoSession(st.autoSession) : null;
+    const pathType = sanitizePathname(ctx.pathname);
+
+    return {
+      reportSchema: 2,
+      generatedAt: new Date(now).toISOString(),
+      version: ctx.version || VERSION,
+      runtime: ctx.runtime || 'web',
+      environment: {
+        lang: ctx.lang || '',
+        host: typeof ctx.host === 'string' ? ctx.host.slice(0, 64) : '',
+        pathType,
+        pageState: ctx.pageState || 'non_profile',
+        viewport: ctx.viewport || '',
+        dpr: Number.isFinite(Number(ctx.dpr)) ? Number(ctx.dpr) : 1,
+        visibilityState: ctx.visibilityState || (ctx.hidden ? 'hidden' : 'visible'),
+        hidden: Boolean(ctx.hidden),
+        userAgent: summarizeUserAgent(ctx.userAgent),
+      },
+      tab: {
+        tabSessionId,
+        isAutoOwnerTab: isAutoOwnedByTab(st, tabSessionId),
+        isAutoOwnedByOtherTab: isAutoOwnedByOtherTab(st, tabSessionId),
+        storageHydrated: Boolean(ctx.storageHydrated),
+        busy: Boolean(ctx.busy),
+        grabbingFans: Boolean(ctx.grabbingFans),
+        currentStage: stageCodeToName(ctx.currentStage),
+        pendingJump: Boolean(ctx.pendingJump),
+      },
+      bgKeepAlive: ctx.bgKeepAlive || {
+        supported: false,
+        shouldMaintain: false,
+        connected: false,
+        tickCount: 0,
+        lastTickAgoMs: null,
+        reconnects: 0,
+      },
+      hiddenBoost: {
+        install: ctx.hiddenBoost?.install || 'none',
+        shimInstalled: Boolean(ctx.hiddenBoost?.shimInstalled),
+        boostAttrActive: Boolean(ctx.hiddenBoost?.boostAttrActive),
+        frames: Number(ctx.hiddenBoost?.frames) || 0,
+      },
+      domSnapshot: {
+        menuCandidates: Array.isArray(ctx.domSnapshot?.menuCandidates)
+          ? ctx.domSnapshot.menuCandidates.slice(0, 8).map((x) => sanitizeDebugText(x, 80))
+          : [],
+        dialogCount: Number(ctx.domSnapshot?.dialogCount) || 0,
+        menuItemCount: Number(ctx.domSnapshot?.menuItemCount) || 0,
+        hasMain: Boolean(ctx.domSnapshot?.hasMain),
+        alreadyBlocked: Boolean(ctx.domSnapshot?.alreadyBlocked),
+      },
+      stats: ctx.stats || computeStats(st.queue, st.done, st.whitelist),
+      settings: {
+        enabled: st.enabled !== false,
+        auto: Boolean(st.auto),
+        autoBlockOnly: Boolean(st.autoBlockOnly),
+        reason: st.reason || REASONS[0].id,
+        autoMatchReason: Boolean(st.autoMatchReason),
+        stepMode: Boolean(st.stepMode),
+        cooldown: [st.cooldownMinSec, st.cooldownMaxSec],
+        autoRetries: st.autoRetries,
+        maxConsecutiveFailures: st.maxConsecutiveFailures,
+        hourlySoftLimit: st.hourlySoftLimit,
+        whitelistCount: Array.isArray(st.whitelist) ? st.whitelist.length : 0,
+      },
+      riskState: {
+        consecutiveFailures: Number(st.consecutiveFailures) || 0,
+        recentHourActions,
+        cooldownRemainingSec,
+        autoLock: summarizeAutoLockForDebug(st.autoLock, ctx.tabId || '', now),
+      },
+      autoSession,
+      lastError: sanitizeDebugText(ctx.lastError || '', 600) || null,
+      lastMenuAttempts: Array.isArray(ctx.lastMenuAttempts)
+        ? ctx.lastMenuAttempts.slice(0, 5).map((x) => sanitizeDebugText(x, 120))
+        : [],
+      failureSummary: buildFailureSummary(recentFailures),
+      lastFailure,
+      recentFailures,
+      recentLogs: sanitizeDebugLogs(st.logs, MAX_DEBUG_LOGS),
+    };
+  }
+
   const STORAGE_KEYS = {
     meta: META_STORAGE_KEY,
     queue: QUEUE_STORAGE_KEY,
     donePrefix: DONE_BUCKET_PREFIX,
     doneBucketCount: DONE_BUCKET_COUNT,
+    diag: DIAG_STORAGE_KEY,
     legacyV2: STORAGE_KEY,
     legacyKeys: LEGACY_STORAGE_KEYS,
   };
@@ -1576,6 +1872,17 @@
     STORAGE_KEYS,
     MIN_COOLDOWN_SEC,
     AUTO_LOCK_TTL_MS,
+    STAGE_NAMES,
+    stageCodeToName,
+    sanitizeDebugText,
+    sanitizePathname,
+    summarizeUserAgent,
+    sanitizeDebugLogs,
+    normalizeFailureSnapshot,
+    mergeFailureSnapshots,
+    summarizeAutoLockForDebug,
+    buildFailureSummary,
+    buildDebugReport,
     escapeHtml,
     normalizeUiText,
     matchUiCandidates,
@@ -2427,16 +2734,36 @@
   let bgReconnectTimer = null;
   let lastBgConnectAt = 0;
   let lastBgPingAt = 0;
+  let bgTickCount = 0;
+  let lastBgTickAt = 0;
+  let bgReconnectCount = 0;
 
-  function shouldMaintainBgKeepAlive() {
+  function isBgKeepAliveSupported() {
     return Boolean(
       HAS_CHROME_STORAGE &&
         typeof chrome.runtime !== 'undefined' &&
-        typeof chrome.runtime.connect === 'function' &&
+        typeof chrome.runtime.connect === 'function'
+    );
+  }
+
+  function shouldMaintainBgKeepAlive() {
+    return Boolean(
+      isBgKeepAliveSupported() &&
         storageHydrated &&
         state.enabled &&
         (isAutoOwnedByTab(state, TAB_SESSION_ID) || busy || grabbingFans)
     );
+  }
+
+  function getBgKeepAliveDebug(now = Date.now()) {
+    return {
+      supported: isBgKeepAliveSupported(),
+      shouldMaintain: shouldMaintainBgKeepAlive(),
+      connected: Boolean(bgPort),
+      tickCount: bgTickCount,
+      lastTickAgoMs: lastBgTickAt > 0 ? Math.max(0, Math.round(now - lastBgTickAt)) : null,
+      reconnects: bgReconnectCount,
+    };
   }
 
   function disconnectBgKeepAlive() {
@@ -2466,6 +2793,8 @@
       port.onMessage.addListener((m) => {
         if (!m || m.type !== 'TRB_TICK') return;
         const now = Date.now();
+        bgTickCount += 1;
+        lastBgTickAt = now;
         // 每 15 秒回傳一次入站訊息，重置 MV3 Service Worker 的 30 秒閒置逾時
         if (now - lastBgPingAt >= 15000) {
           lastBgPingAt = now;
@@ -2479,6 +2808,7 @@
       port.onDisconnect.addListener(() => {
         if (bgPort === port) bgPort = null;
         if (!shouldMaintainBgKeepAlive()) return;
+        bgReconnectCount += 1;
         // 5 分鐘 MV3 Port 正常回收時以 microtask 立即重連，避免背景分頁 setTimeout 被節流 60 秒
         if (Date.now() - lastBgConnectAt > 3000) {
           Promise.resolve().then(() => {
@@ -3176,8 +3506,10 @@
   // =========================================================================
   let pendingStepResolve = null;
   let highlightedEl = null;
+  let currentStage = 0;
 
   function setStage(stage) {
+    currentStage = Number.isInteger(Number(stage)) ? Number(stage) : 0;
     const steps = panel.querySelectorAll('.trb-stepper-step');
     steps.forEach((node, idx) => {
       const s = idx + 1;
@@ -4333,31 +4665,209 @@
 
   let lastMenuAttempts = [];
 
-  // Each queued profile is a full page load (location.href), so in-memory diagnostics are gone by the time
-  // the user copies the debug report. Keep a de-identified snapshot of the last failure in this tab's
-  // sessionStorage (survives same-tab navigation, dies with the tab, a few hundred bytes).
+  // 跨分頁持久化的去識別化失敗快照（同時寫入本分頁 sessionStorage 作為跳頁前的同步備援，
+  // 並寫入共享儲存 DIAG_STORAGE_KEY，讓使用者在任意分頁按「複製除錯報告」都能拿到完整失敗紀錄）
   const LAST_FAILURE_KEY = 'trb_last_failure_v1';
-  function rememberLastFailure(err) {
+  let diagWriteChain = Promise.resolve();
+
+  function collectDomSnapshot() {
+    let menuCandidates = [];
     try {
-      const snap = {
-        at: new Date().toISOString(),
-        version: VERSION,
-        error: String(err && err.message ? err.message : err).replace(/@[A-Za-z0-9._]+/g, '@<handle>').slice(0, 600),
-        hiddenAtFailure: document.hidden,
-        shimInstalled: isPageShimInstalled(),
-        boostAttrActive: Number(document.documentElement?.getAttribute(HIDDEN_BOOST_ATTR)) > Date.now(),
-        frames: readHiddenBoostFrames(),
-        attempts: lastMenuAttempts.slice(0, 5),
-      };
-      sessionStorage.setItem(LAST_FAILURE_KEY, JSON.stringify(snap));
+      menuCandidates = collectProfileMenuCandidates().map((c) => c.strategy);
+    } catch {}
+    let dialogCount = 0;
+    let menuItemCount = 0;
+    let hasMain = false;
+    let alreadyBlocked = false;
+    try {
+      dialogCount = document.querySelectorAll('[role="dialog"]').length;
+      menuItemCount = document.querySelectorAll('[role="menuitem"]').length;
+      hasMain = Boolean(getMainRoot());
+      alreadyBlocked = isAlreadyBlockedPage();
+    } catch {}
+    return {
+      menuCandidates,
+      dialogCount,
+      menuItemCount,
+      hasMain,
+      alreadyBlocked,
+    };
+  }
+
+  function readSessionFailures() {
+    try {
+      const raw = JSON.parse(sessionStorage.getItem(LAST_FAILURE_KEY) || 'null');
+      return mergeFailureSnapshots([], raw, MAX_RECENT_FAILURES);
+    } catch {
+      return [];
+    }
+  }
+
+  function writeSessionFailures(list) {
+    try {
+      sessionStorage.setItem(LAST_FAILURE_KEY, JSON.stringify(list));
     } catch {}
   }
-  function readLastFailure() {
-    try {
-      return JSON.parse(sessionStorage.getItem(LAST_FAILURE_KEY) || 'null');
-    } catch {
-      return null;
+
+  function readRawSharedDiagnostics() {
+    if (HAS_GM) {
+      try {
+        return Promise.resolve(GM_getValue(DIAG_STORAGE_KEY, null));
+      } catch {
+        return Promise.resolve(null);
+      }
     }
+    if (HAS_CHROME_STORAGE) {
+      return new Promise((resolve) => {
+        try {
+          chrome.storage.local.get([DIAG_STORAGE_KEY], (items) => {
+            if (chrome.runtime && chrome.runtime.lastError) {
+              resolve(null);
+              return;
+            }
+            resolve(items ? items[DIAG_STORAGE_KEY] || null : null);
+          });
+        } catch {
+          resolve(null);
+        }
+      });
+    }
+    try {
+      const raw = localStorage.getItem(DIAG_STORAGE_KEY);
+      return Promise.resolve(raw ? JSON.parse(raw) : null);
+    } catch {
+      return Promise.resolve(null);
+    }
+  }
+
+  function writeRawSharedDiagnostics(payload) {
+    if (HAS_GM) {
+      try {
+        GM_setValue(DIAG_STORAGE_KEY, payload);
+      } catch {}
+      return Promise.resolve();
+    }
+    if (HAS_CHROME_STORAGE) {
+      return new Promise((resolve) => {
+        try {
+          chrome.storage.local.set({ [DIAG_STORAGE_KEY]: payload }, () => {
+            void (chrome.runtime && chrome.runtime.lastError);
+            resolve();
+          });
+        } catch {
+          resolve();
+        }
+      });
+    }
+    try {
+      localStorage.setItem(DIAG_STORAGE_KEY, JSON.stringify(payload));
+    } catch {}
+    return Promise.resolve();
+  }
+
+  async function readSharedDiagnostics() {
+    const shared = await readRawSharedDiagnostics();
+    const sharedList = shared && typeof shared === 'object' ? shared.recentFailures || shared : [];
+    const sessionList = readSessionFailures();
+    return mergeFailureSnapshots(sharedList, sessionList, MAX_RECENT_FAILURES);
+  }
+
+  function clearSharedDiagnostics() {
+    try {
+      sessionStorage.removeItem(LAST_FAILURE_KEY);
+    } catch {}
+    diagWriteChain = diagWriteChain
+      .then(async () => {
+        if (HAS_GM && typeof GM_deleteValue === 'function') {
+          try {
+            GM_deleteValue(DIAG_STORAGE_KEY);
+          } catch {}
+          return;
+        }
+        if (HAS_CHROME_STORAGE && typeof chrome.storage.local.remove === 'function') {
+          await new Promise((resolve) => {
+            try {
+              chrome.storage.local.remove([DIAG_STORAGE_KEY], () => {
+                void (chrome.runtime && chrome.runtime.lastError);
+                resolve();
+              });
+            } catch {
+              resolve();
+            }
+          });
+          return;
+        }
+        try {
+          localStorage.removeItem(DIAG_STORAGE_KEY);
+        } catch {}
+      })
+      .catch(() => {});
+  }
+
+  function rememberLastFailure(err, meta = {}) {
+    try {
+      const now = Date.now();
+      let menuCandidates = [];
+      try {
+        menuCandidates = collectProfileMenuCandidates().map((c) => c.strategy);
+      } catch {}
+      let pageState = null;
+      try {
+        pageState = detectPageState();
+      } catch {}
+      const bgInfo = getBgKeepAliveDebug(now);
+      const snap = normalizeFailureSnapshot({
+        at: new Date(now).toISOString(),
+        version: VERSION,
+        tabSessionId: TAB_SESSION_ID,
+        phase: meta.phase || 'final',
+        attempt: meta.attempt ?? null,
+        maxAttempts: meta.maxAttempts ?? null,
+        stage: meta.stage || stageCodeToName(currentStage),
+        stageCode: Number.isInteger(meta.stageCode) ? meta.stageCode : currentStage,
+        mode: meta.mode || null,
+        reason: meta.reason || null,
+        fromAuto: typeof meta.fromAuto === 'boolean' ? meta.fromAuto : null,
+        alreadyReported: typeof meta.alreadyReported === 'boolean' ? meta.alreadyReported : null,
+        durationMs: Number.isFinite(meta.durationMs) ? meta.durationMs : null,
+        pageState,
+        viewport: `${window.innerWidth}x${window.innerHeight}`,
+        menuCandidates,
+        error: err && err.message ? err.message : String(err || 'unknown error'),
+        errorName: err && err.name ? err.name : 'Error',
+        hiddenAtFailure: document.hidden,
+        visibilityState: document.visibilityState || (document.hidden ? 'hidden' : 'visible'),
+        shimInstalled: isPageShimInstalled(),
+        boostAttrActive: Number(document.documentElement?.getAttribute(HIDDEN_BOOST_ATTR)) > now,
+        frames: readHiddenBoostFrames(),
+        bgKeepAlive: {
+          connected: bgInfo.connected,
+          tickCount: bgInfo.tickCount,
+          lastTickAgoMs: bgInfo.lastTickAgoMs,
+          reconnects: bgInfo.reconnects,
+        },
+        attempts: lastMenuAttempts.slice(0, 5),
+      });
+      if (!snap) return;
+
+      // 1. 立即同步寫入本分頁 sessionStorage，確保下一毫秒 location.href 跳頁也不會遺失
+      const nextSession = mergeFailureSnapshots(readSessionFailures(), [snap], MAX_RECENT_FAILURES);
+      writeSessionFailures(nextSession);
+
+      // 2. 串列寫入跨分頁共享儲存（保留最新 MAX_RECENT_FAILURES 筆）
+      diagWriteChain = diagWriteChain
+        .then(async () => {
+          const shared = await readRawSharedDiagnostics();
+          const sharedList = shared && typeof shared === 'object' ? shared.recentFailures || shared : [];
+          const merged = mergeFailureSnapshots(sharedList, [snap], MAX_RECENT_FAILURES);
+          await writeRawSharedDiagnostics({
+            schema: 2,
+            updatedAt: now,
+            recentFailures: merged,
+          });
+        })
+        .catch(() => {});
+    } catch {}
   }
   let grabbingFans = false;
   let lastErrorSummary = '';
@@ -4770,6 +5280,7 @@
   panel.querySelector('#trb-fans').onclick = async () => {
     if (busy || grabbingFans) return;
     grabbingFans = true;
+    const grabStartedAt = Date.now();
     syncBgKeepAlive();
     render();
     try {
@@ -4785,6 +5296,15 @@
       msg(`粉絲新增 ${res.added} 人（重複 ${res.skippedDup}、白名單 ${res.skippedWhitelist}）。請確認後再檢舉。`, 'ok');
     } catch (e) {
       lastErrorSummary = e.message;
+      if (!(e instanceof UserCancelledError)) {
+        rememberLastFailure(e, {
+          phase: 'grab_followers',
+          stage: 'grab_followers',
+          stageCode: 0,
+          fromAuto: false,
+          durationMs: Date.now() - grabStartedAt,
+        });
+      }
       addLog(`抓粉絲失敗：${e.message}`, 'err');
       msg(e.message, 'err');
     } finally {
@@ -4918,6 +5438,7 @@
       dirtyQueue: true,
       dirtyAllDone: true,
     });
+    clearSharedDiagnostics();
     addLog('清空佇列與處理紀錄', 'warn');
     render();
     msg('已清空佇列與紀錄，並關閉自動模式', 'info');
@@ -4985,41 +5506,52 @@
   };
 
   panel.querySelector('#trb-copy-debug').onclick = async () => {
-    const pathType = currentHandle()
-      ? '/@<handle>'
-      : /\/post\//.test(location.pathname)
-        ? '/@<handle>/post/<id>'
-        : location.pathname;
-    const info = {
+    const now = Date.now();
+    try {
+      await diagWriteChain;
+    } catch {}
+    const recentFailures = await readSharedDiagnostics();
+    const info = buildDebugReport({
+      now,
       version: VERSION,
       runtime: HAS_GM ? 'tampermonkey' : HAS_CHROME_STORAGE ? 'chrome_extension' : 'web',
       lang: document.documentElement.lang || navigator.language,
-      pathType,
+      host: location.hostname,
+      pathname: location.pathname,
       pageState: detectPageState(),
       viewport: `${window.innerWidth}x${window.innerHeight}`,
-      menuCandidates: collectProfileMenuCandidates().map((c) => c.strategy),
-      stats: getCachedStats(),
-      settings: {
-        reason: state.reason,
-        cooldown: [state.cooldownMinSec, state.cooldownMaxSec],
-        autoRetries: state.autoRetries,
-        maxConsecutiveFailures: state.maxConsecutiveFailures,
-      },
-      lastError: lastErrorSummary || null,
+      dpr: window.devicePixelRatio || 1,
+      visibilityState: document.visibilityState || (document.hidden ? 'hidden' : 'visible'),
       hidden: document.hidden,
+      userAgent: navigator.userAgent,
+      tabId: TAB_ID,
+      tabSessionId: TAB_SESSION_ID,
+      storageHydrated,
+      busy,
+      grabbingFans,
+      currentStage,
+      pendingJump: Boolean(typeof pendingJump !== 'undefined' && pendingJump),
+      bgKeepAlive: getBgKeepAliveDebug(now),
       hiddenBoost: {
         install: hiddenBoostInstallMode,
         shimInstalled: isPageShimInstalled(),
+        boostAttrActive: Number(document.documentElement?.getAttribute(HIDDEN_BOOST_ATTR)) > now,
         frames: readHiddenBoostFrames(),
       },
+      domSnapshot: collectDomSnapshot(),
+      stats: getCachedStats(),
+      state,
+      lastError: lastErrorSummary || null,
       lastMenuAttempts,
-      lastFailure: readLastFailure(),
-      autoSession: state.auto ? normalizeAutoSession(state.autoSession) : null,
-    };
+      recentFailures,
+    });
     const text = JSON.stringify(info, null, 2);
     try {
       await navigator.clipboard.writeText(text);
-      msg('已複製去識別化除錯報告', 'ok');
+      msg(
+        `已複製去識別化除錯報告（含 ${info.recentFailures.length} 筆失敗快照、${info.recentLogs.length} 筆日誌）`,
+        'ok'
+      );
     } catch {
       prompt('除錯報告（不含個資）：', text);
     }
@@ -5215,6 +5747,13 @@
     setHiddenTabBoost(true);
     let lockAcquired = false;
     let lockHeartbeat = null;
+    const runMode = withReport ? 'report_block' : 'block';
+    const maxAttempts = state.stepMode && !state.auto ? 1 : 1 + (state.autoRetries || 0);
+    let chosenReasonId = null;
+    let alreadyReported = false;
+    let lastAttemptNum = 0;
+    let lastAttemptStartedAt = Date.now();
+    let lastFailureStageCode = 0;
 
     try {
       const freshBefore = await readFreshMeta();
@@ -5243,7 +5782,7 @@
       lastLockHeartbeatAt = Date.now();
 
       const item = getQueueItemByHandle(h);
-      const chosenReasonId = fromAuto
+      chosenReasonId = fromAuto
         ? resolveAutoAction(state, item?.note || '').reasonId
         : state.autoMatchReason && item?.note
           ? inferReasonFromNote(item.note, state.reason)
@@ -5255,11 +5794,13 @@
       setStage(1);
       render();
 
-      const maxAttempts = state.stepMode && !state.auto ? 1 : 1 + (state.autoRetries || 0);
       let lastErr = null;
-      let alreadyReported = false;
+      lastFailureStageCode = 1;
 
       for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+        lastAttemptNum = attempt;
+        lastAttemptStartedAt = Date.now();
+        lastMenuAttempts = [];
         try {
           checkAborted();
           const result = await executeSingleAttempt(withReport, chosenReasonId, {
@@ -5292,7 +5833,22 @@
           return;
         } catch (err) {
           lastErr = err;
+          lastFailureStageCode = currentStage;
           if (err instanceof UserCancelledError || err instanceof RateLimitError) throw err;
+          if (attempt < maxAttempts) {
+            // 在 dismissOverlays 關掉浮層前先拍下失敗當下的診斷快照
+            rememberLastFailure(err, {
+              phase: 'retry',
+              attempt,
+              maxAttempts,
+              stageCode: lastFailureStageCode,
+              mode: runMode,
+              reason: withReport ? chosenReasonId : null,
+              fromAuto,
+              alreadyReported,
+              durationMs: Date.now() - lastAttemptStartedAt,
+            });
+          }
           await dismissOverlays({ force: true });
           if (attempt < maxAttempts) {
             const retryScope = alreadyReported ? '僅重試封鎖（不再重送檢舉）' : '自動重試';
@@ -5305,7 +5861,19 @@
       throw lastErr;
     } catch (e) {
       lastErrorSummary = e.message;
-      if (!(e instanceof UserCancelledError)) rememberLastFailure(e);
+      if (!(e instanceof UserCancelledError)) {
+        rememberLastFailure(e, {
+          phase: e instanceof RateLimitError ? 'rate_limit' : 'final',
+          attempt: lastAttemptNum || 1,
+          maxAttempts,
+          stageCode: lastFailureStageCode || currentStage,
+          mode: runMode,
+          reason: withReport ? chosenReasonId : null,
+          fromAuto,
+          alreadyReported,
+          durationMs: Date.now() - lastAttemptStartedAt,
+        });
+      }
       if (e instanceof UserCancelledError) {
         msg(e.message, 'warn');
       } else if (e instanceof RateLimitError) {
