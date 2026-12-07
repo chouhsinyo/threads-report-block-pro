@@ -4332,6 +4332,33 @@
   }
 
   let lastMenuAttempts = [];
+
+  // Each queued profile is a full page load (location.href), so in-memory diagnostics are gone by the time
+  // the user copies the debug report. Keep a de-identified snapshot of the last failure in this tab's
+  // sessionStorage (survives same-tab navigation, dies with the tab, a few hundred bytes).
+  const LAST_FAILURE_KEY = 'trb_last_failure_v1';
+  function rememberLastFailure(err) {
+    try {
+      const snap = {
+        at: new Date().toISOString(),
+        version: VERSION,
+        error: String(err && err.message ? err.message : err).replace(/@[A-Za-z0-9._]+/g, '@<handle>').slice(0, 600),
+        hiddenAtFailure: document.hidden,
+        shimInstalled: isPageShimInstalled(),
+        boostAttrActive: Number(document.documentElement?.getAttribute(HIDDEN_BOOST_ATTR)) > Date.now(),
+        frames: readHiddenBoostFrames(),
+        attempts: lastMenuAttempts.slice(0, 5),
+      };
+      sessionStorage.setItem(LAST_FAILURE_KEY, JSON.stringify(snap));
+    } catch {}
+  }
+  function readLastFailure() {
+    try {
+      return JSON.parse(sessionStorage.getItem(LAST_FAILURE_KEY) || 'null');
+    } catch {
+      return null;
+    }
+  }
   let grabbingFans = false;
   let lastErrorSummary = '';
 
@@ -4986,6 +5013,7 @@
         frames: readHiddenBoostFrames(),
       },
       lastMenuAttempts,
+      lastFailure: readLastFailure(),
       autoSession: state.auto ? normalizeAutoSession(state.autoSession) : null,
     };
     const text = JSON.stringify(info, null, 2);
@@ -5277,6 +5305,7 @@
       throw lastErr;
     } catch (e) {
       lastErrorSummary = e.message;
+      if (!(e instanceof UserCancelledError)) rememberLastFailure(e);
       if (e instanceof UserCancelledError) {
         msg(e.message, 'warn');
       } else if (e instanceof RateLimitError) {
