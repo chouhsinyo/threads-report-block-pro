@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Threads 檢舉＋封鎖小幫手 Pro
 // @namespace    chouhsinyo/threads-report-block-pro
-// @version      2.5.5
-// @description  全新設計的 Threads 網頁版封鎖＋檢舉工作台（預設為只封鎖模式，支援背景分頁持續執行）：一鍵開關啟用/停用、Shadow DOM 隔離介面、信心分數選單定位、狀態機檢舉引擎、MutationObserver 即時偵測與分片低記憶體儲存、自動重試與封鎖驗證、白名單與本人帳號保護、風控熔斷與多語系支援。
+// @version      2.6.0
+// @description  全新設計的 Threads 網頁版封鎖＋檢舉工作台（預設為只封鎖模式，支援獨立小視窗背景穩定執行）：一鍵開關啟用/停用、Shadow DOM 隔離介面、信心分數選單定位、狀態機檢舉引擎、MutationObserver 即時偵測與分片低記憶體儲存、自動重試與封鎖驗證、白名單與本人帳號保護、風控熔斷與多語系支援。
 // @icon         data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0Ij48ZGVmcz48bGluZWFyR3JhZGllbnQgaWQ9ImJnIiB4MT0iMCIgeTE9IjAiIHgyPSIxIiB5Mj0iMSI+PHN0b3Agb2Zmc2V0PSIwJSIgc3RvcC1jb2xvcj0iIzFmMjIyOCIvPjxzdG9wIG9mZnNldD0iMTAwJSIgc3RvcC1jb2xvcj0iIzExMTIxNiIvPjwvbGluZWFyR3JhZGllbnQ+PGxpbmVhckdyYWRpZW50IGlkPSJzaGllbGQiIHgxPSIwIiB5MT0iMCIgeDI9IjEiIHkyPSIxIj48c3RvcCBvZmZzZXQ9IjAlIiBzdG9wLWNvbG9yPSIjZmY2YjZiIi8+PHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjYzkyYTJhIi8+PC9saW5lYXJHcmFkaWVudD48L2RlZnM+PHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTQiIGZpbGw9InVybCgjYmcpIi8+PHBhdGggZD0iTTMyIDhMNTIgMTZWMzFDNTIgNDQuMiA0My40IDUzLjYgMzIgNTdDMjAuNiA1My42IDEyIDQ0LjIgMTIgMzFWMTZMMzIgOFoiIGZpbGw9InVybCgjc2hpZWxkKSIvPjxjaXJjbGUgY3g9IjMyIiBjeT0iMzEiIHI9IjExIiBmaWxsPSJub25lIiBzdHJva2U9IiNmZmZmZmYiIHN0cm9rZS13aWR0aD0iNC4yIi8+PGxpbmUgeDE9IjI0LjUiIHkxPSIzOC41IiB4Mj0iMzkuNSIgeTI9IjIzLjUiIHN0cm9rZT0iI2ZmZmZmZiIgc3Ryb2tlLXdpZHRoPSI0LjIiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPjwvc3ZnPg==
 // @downloadURL  https://github.com/chouhsinyo/threads-report-block-pro/raw/main/threads-report-block-pro.user.js
 // @updateURL    https://github.com/chouhsinyo/threads-report-block-pro/raw/main/threads-report-block-pro.user.js
@@ -22,7 +22,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '2.5.5';
+  const VERSION = '2.6.0';
   const META_STORAGE_KEY = 'trb_pro_meta_v3';
   const QUEUE_STORAGE_KEY = 'trb_pro_queue_v3';
   const DONE_BUCKET_PREFIX = 'trb_pro_done_b';
@@ -327,11 +327,12 @@
       autoMatchReason: Boolean(raw.autoMatchReason),
       startedAt: Number(raw.startedAt) || 0,
       ownerTabId: typeof raw.ownerTabId === 'string' ? raw.ownerTabId.slice(0, 64) : '',
+      runnerWindow: Boolean(raw.runnerWindow),
     };
   }
 
-  // Snapshot the user's current choice (autoBlockOnly / reason / autoMatchReason / ownerTabId) into a locked session
-  function buildAutoSession(st, now = Date.now(), ownerTabId = '') {
+  // Snapshot the user's current choice (autoBlockOnly / reason / autoMatchReason / ownerTabId / runnerWindow) into a locked session
+  function buildAutoSession(st, now = Date.now(), ownerTabId = '', { runnerWindow = false } = {}) {
     const src = st && typeof st === 'object' ? st : {};
     return {
       mode: src.autoBlockOnly === false ? 'report_block' : 'block',
@@ -339,7 +340,25 @@
       autoMatchReason: Boolean(src.autoMatchReason),
       startedAt: Number(now) || 0,
       ownerTabId: typeof ownerTabId === 'string' ? ownerTabId.slice(0, 64) : '',
+      runnerWindow: Boolean(runnerWindow),
     };
+  }
+
+  // 獨立工作視窗 URL 與 hash token 解析（使用 URL hash 傳遞本機分頁識別，不會傳送給伺服器）
+  function buildRunnerWindowUrl(origin, handle, runnerToken) {
+    const safeOrigin = /^https:\/\/(?:www\.)?threads\.(?:com|net)$/i.test(String(origin || ''))
+      ? String(origin)
+      : 'https://www.threads.com';
+    const h = normalizeHandle(handle);
+    const token = String(runnerToken || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64);
+    if (!h) return '';
+    return token ? `${safeOrigin}/@${h}#trb_runner=${token}` : `${safeOrigin}/@${h}`;
+  }
+
+  function parseRunnerHashToken(hash) {
+    const raw = typeof hash === 'string' ? hash : '';
+    const m = raw.match(/(?:^#|&)trb_runner=([A-Za-z0-9_-]{4,64})(?:&|$)/);
+    return m ? m[1] : '';
   }
 
   // Session that must be in effect for a given state: null when auto is off; existing session kept when on
@@ -768,8 +787,11 @@
   // 兩者分開收集、各自設上限，避免貼文列塞滿緩衝區而漏掉真正的選單節點。
   function classifyAddedMenuNode(node, main, { outside, inside }, { outsideCap = 60, insideCap = 15 } = {}) {
     if (!node || node.nodeType !== 1) return 'skip';
-    if (main && (node === main || (typeof node.contains === 'function' && node.contains(main)))) return 'skip';
-    const inMain = Boolean(main && typeof main.contains === 'function' && main.contains(node));
+    const effectiveMain = main && main.tagName !== 'BODY' ? main : null;
+    if (effectiveMain && (node === effectiveMain || (typeof node.contains === 'function' && node.contains(effectiveMain)))) {
+      return 'skip';
+    }
+    const inMain = Boolean(effectiveMain && typeof effectiveMain.contains === 'function' && effectiveMain.contains(node));
     if (inMain) {
       if (inside.length >= insideCap) return 'full';
       inside.push(node);
@@ -851,16 +873,20 @@
     return score;
   }
 
-  // 背景分頁 CSS 淡入動畫可能暫停在 opacity: 0；當分頁在背景且非 pointer-events: none 時放寬可見判定
+  // 背景分頁 CSS 淡入動畫可能暫停在 opacity: 0 或尚未跑完 layout；
+  // 僅於背景分頁且非 display:none / pointer-events:none 時，依呼叫端授權放寬可見判定
   function isVisibilityStyleAllowed(
     style,
-    { isDocHidden = false, allowZeroOpacityWhenHidden = false } = {}
+    { isDocHidden = false, allowZeroOpacityWhenHidden = false, allowUnlaidOutWhenHidden = false } = {}
   ) {
     if (!style) return false;
-    if (style.display === 'none' || style.visibility === 'hidden') return false;
+    if (style.display === 'none') return false;
+    if (style.visibility === 'hidden') {
+      return Boolean(allowUnlaidOutWhenHidden && isDocHidden && style.pointerEvents !== 'none');
+    }
     const opacity = parseFloat(style.opacity);
     if (opacity === 0) {
-      if (allowZeroOpacityWhenHidden && isDocHidden && style.pointerEvents !== 'none') {
+      if ((allowZeroOpacityWhenHidden || allowUnlaidOutWhenHidden) && isDocHidden && style.pointerEvents !== 'none') {
         return true;
       }
       return false;
@@ -1185,6 +1211,7 @@
       stepMode: false,
       auto: false,
       autoBlockOnly: true,
+      autoInDedicatedWindow: true,
       autoSession: null,
       cooldownMinSec: DEFAULT_COOLDOWN_MIN_SEC,
       cooldownMaxSec: DEFAULT_COOLDOWN_MAX_SEC,
@@ -1304,6 +1331,8 @@
       stepMode: typeof raw.stepMode === 'boolean' ? raw.stepMode : base.stepMode,
       auto: enabled && typeof raw.auto === 'boolean' ? raw.auto : false,
       autoBlockOnly: typeof raw.autoBlockOnly === 'boolean' ? raw.autoBlockOnly : base.autoBlockOnly,
+      autoInDedicatedWindow:
+        typeof raw.autoInDedicatedWindow === 'boolean' ? raw.autoInDedicatedWindow : base.autoInDedicatedWindow,
       autoSession: reconcileAutoSession({
         enabled,
         auto: enabled && raw.auto === true,
@@ -1772,6 +1801,7 @@
       stepMode: Boolean(st.stepMode),
       auto: Boolean(st.enabled !== false && st.auto),
       autoBlockOnly: typeof st.autoBlockOnly === 'boolean' ? st.autoBlockOnly : true,
+      autoInDedicatedWindow: typeof st.autoInDedicatedWindow === 'boolean' ? st.autoInDedicatedWindow : true,
       autoSession: st.enabled !== false && st.auto ? normalizeAutoSession(st.autoSession) : null,
       cooldownMinSec: Number(st.cooldownMinSec) || DEFAULT_COOLDOWN_MIN_SEC,
       cooldownMaxSec: Number(st.cooldownMaxSec) || DEFAULT_COOLDOWN_MAX_SEC,
@@ -2109,6 +2139,7 @@
       },
       tab: {
         tabSessionId,
+        isRunnerWindow: Boolean(ctx.isRunnerWindow),
         isAutoOwnerTab: isAutoOwnedByTab(st, tabSessionId),
         isAutoOwnedByOtherTab: isAutoOwnedByOtherTab(st, tabSessionId),
         storageHydrated: Boolean(ctx.storageHydrated),
@@ -2147,6 +2178,7 @@
         enabled: st.enabled !== false,
         auto: Boolean(st.auto),
         autoBlockOnly: Boolean(st.autoBlockOnly),
+        autoInDedicatedWindow: st.autoInDedicatedWindow !== false,
         reason: st.reason || REASONS[0].id,
         autoMatchReason: Boolean(st.autoMatchReason),
         stepMode: Boolean(st.stepMode),
@@ -2217,6 +2249,8 @@
     shouldSkipSameCandidateRetry,
     normalizeAutoSession,
     buildAutoSession,
+    buildRunnerWindowUrl,
+    parseRunnerHashToken,
     reconcileAutoSession,
     isAutoOwnedByTab,
     isAutoOwnedByOtherTab,
@@ -2278,16 +2312,29 @@
 
   const TAB_ID = `tab_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
   const TAB_SESSION_KEY = 'trb_pro_tab_session_id_v1';
-  const TAB_SESSION_ID = (() => {
+  const RUNNER_WINDOW_KEY = 'trb_pro_is_runner_window_v1';
+  const { tabSessionId: TAB_SESSION_ID, isRunnerWindow: IS_RUNNER_WINDOW } = (() => {
+    const hashToken = parseRunnerHashToken(location.hash);
+    if (hashToken) {
+      try {
+        window.sessionStorage.setItem(TAB_SESSION_KEY, hashToken);
+        window.sessionStorage.setItem(RUNNER_WINDOW_KEY, '1');
+      } catch {}
+      try {
+        history.replaceState(null, '', location.pathname + location.search);
+      } catch {}
+      return { tabSessionId: hashToken, isRunnerWindow: true };
+    }
     try {
       let id = window.sessionStorage.getItem(TAB_SESSION_KEY);
       if (!id) {
         id = `ts_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
         window.sessionStorage.setItem(TAB_SESSION_KEY, id);
       }
-      return id;
+      const isRunner = window.sessionStorage.getItem(RUNNER_WINDOW_KEY) === '1';
+      return { tabSessionId: id, isRunnerWindow: isRunner };
     } catch {
-      return TAB_ID;
+      return { tabSessionId: TAB_ID, isRunnerWindow: false };
     }
   })();
   const ALL_READ_STORAGE_KEYS = [META_STORAGE_KEY, QUEUE_STORAGE_KEY, ...ALL_DONE_BUCKET_KEYS, STORAGE_KEY, ...LEGACY_STORAGE_KEYS];
@@ -3161,12 +3208,20 @@
     return document.querySelector('main, [role="main"]') || document.body;
   }
 
-  function visible(el, { allowZeroOpacityWhenHidden = false } = {}) {
+  function visible(el, { allowZeroOpacityWhenHidden = false, allowUnlaidOutWhenHidden = false } = {}) {
     if (!el || !el.isConnected) return false;
+    const isHidden = isDocTrulyHidden();
     const style = getComputedStyle(el);
-    if (!isVisibilityStyleAllowed(style, { isDocHidden: document.hidden, allowZeroOpacityWhenHidden })) {
+    if (
+      !isVisibilityStyleAllowed(style, {
+        isDocHidden: isHidden,
+        allowZeroOpacityWhenHidden,
+        allowUnlaidOutWhenHidden,
+      })
+    ) {
       return false;
     }
+    if (allowUnlaidOutWhenHidden && isHidden) return true;
     const rect = el.getBoundingClientRect();
     return rect.width > 0 && rect.height > 0;
   }
@@ -3265,13 +3320,14 @@
       maxTop = Infinity,
       allowLeafFallback = undefined,
       allowZeroOpacityWhenHidden = false,
+      allowUnlaidOutWhenHidden = false,
       allowSelfMatch = false,
     } = {}
   ) {
     const scope = root || document;
     const isWholeDoc = scope === document || scope === document.body || scope === document.documentElement;
     const canLeafFallback = allowLeafFallback !== undefined ? Boolean(allowLeafFallback) : !isWholeDoc;
-    const visOpts = { allowZeroOpacityWhenHidden };
+    const visOpts = { allowZeroOpacityWhenHidden, allowUnlaidOutWhenHidden };
 
     const hits = [];
     if (allowSelfMatch && scope && scope.nodeType === 1 && !hostEl.contains(scope) && typeof scope.matches === 'function') {
@@ -3339,10 +3395,10 @@
   // 徹底解決 Meta 省略 role="menu" 且 Portal 掛在 React 根容器內的漏抓問題，同時維持零全頁掃描。
   function findMenuActionItemWithRoot(
     matchers,
-    { addedRoots = null, preferredRoot = null, allowZeroOpacityWhenHidden = true } = {}
+    { addedRoots = null, preferredRoot = null, allowZeroOpacityWhenHidden = true, allowUnlaidOutWhenHidden = false } = {}
   ) {
     const main = getMainRoot();
-    const searchInRoot = (root, { preferLast = true, allowSelfMatch = false } = {}) => {
+    const searchInRoot = (root, { preferLast = true, allowSelfMatch = false, allowUnlaidOut = false } = {}) => {
       if (!root || !root.isConnected || hostEl.contains(root)) return null;
       if (root === document || root === document.body || root === document.documentElement) return null;
       if (main && root === main) return null;
@@ -3352,13 +3408,18 @@
         preferLast,
         allowLeafFallback: true,
         allowZeroOpacityWhenHidden,
+        allowUnlaidOutWhenHidden: allowUnlaidOut,
         allowSelfMatch,
       });
       return hit ? { item: hit, root } : null;
     };
 
     if (preferredRoot && (!main || !preferredRoot.contains(main))) {
-      const hit = searchInRoot(preferredRoot, { preferLast: true, allowSelfMatch: true });
+      const hit = searchInRoot(preferredRoot, {
+        preferLast: true,
+        allowSelfMatch: true,
+        allowUnlaidOut: allowUnlaidOutWhenHidden,
+      });
       if (hit) return hit;
     }
 
@@ -3378,10 +3439,17 @@
         if (hostEl.contains(node) || node === main) continue;
         if (main && node.contains(main)) continue;
         if (node.tagName === 'SCRIPT' || node.tagName === 'STYLE' || node.tagName === 'LINK') continue;
-        const hit = searchInRoot(node, { preferLast: true, allowSelfMatch: true });
+        const hit = searchInRoot(node, {
+          preferLast: true,
+          allowSelfMatch: true,
+          allowUnlaidOut: allowUnlaidOutWhenHidden,
+        });
         if (hit) return hit;
       }
     }
+
+    // 若本次呼叫是「背景未排版寬鬆回退」，僅限搜尋上面剛新增的節點，不掃描頁面上其他舊容器
+    if (allowUnlaidOutWhenHidden) return null;
 
     // 輕量快查：直接找 role="menuitem"（通常僅 0~8 個節點）
     const directMenuItem = findByTexts(matchers, {
@@ -4054,21 +4122,31 @@
     if (isAlreadyBlockedPage()) return { alreadyBlocked: true };
 
     await waitForDomQuiet(getMainRoot() || document.body);
-    const candidates = collectProfileMenuCandidates();
+    let candidates = collectProfileMenuCandidates();
+    if (!candidates.length) {
+      // 主頁表頭可能晚於「追蹤」鈕數百毫秒才掛載 ⋯，耐心等待直到候選出現
+      await waitFor(
+        () => collectProfileMenuCandidates().length > 0 || isAlreadyBlockedPage(),
+        isDocTrulyHidden() ? 5000 : 3000
+      );
+      if (isAlreadyBlockedPage()) return { alreadyBlocked: true };
+      candidates = collectProfileMenuCandidates();
+    }
     if (!candidates.length) {
       throw new Error('找不到頭像旁的 ⋯ 按鈕（請確認在個人主頁頂部）');
     }
 
-    const matchTargetMenuAction = (roots, preferredRoot = null) => {
+    const matchTargetMenuAction = (roots, preferredRoot = null, { allowUnlaidOutWhenHidden = false } = {}) => {
+      const opts = { addedRoots: roots, preferredRoot, allowUnlaidOutWhenHidden };
       if (requiredAction === 'report') {
-        return findMenuActionItemWithRoot(getReportMenuMatchers(), { addedRoots: roots, preferredRoot });
+        return findMenuActionItemWithRoot(getReportMenuMatchers(), opts);
       }
       if (requiredAction === 'block') {
-        return findMenuActionItemWithRoot(getBlockActionMatchers(), { addedRoots: roots, preferredRoot });
+        return findMenuActionItemWithRoot(getBlockActionMatchers(), opts);
       }
       return (
-        findMenuActionItemWithRoot(getReportMenuMatchers(), { addedRoots: roots, preferredRoot }) ||
-        findMenuActionItemWithRoot(getBlockActionMatchers(), { addedRoots: roots, preferredRoot })
+        findMenuActionItemWithRoot(getReportMenuMatchers(), opts) ||
+        findMenuActionItemWithRoot(getBlockActionMatchers(), opts)
       );
     };
 
@@ -4084,7 +4162,28 @@
       return { id: ids[0] || '', node: null };
     };
 
-    const main = getMainRoot();
+    const describeAddedNodes = (nodes) =>
+      nodes
+        .filter((n) => n && n.isConnected)
+        .slice(0, 3)
+        .map((n) => {
+          let rectStr = '';
+          let styleStr = '';
+          try {
+            const r = n.getBoundingClientRect();
+            rectStr = `${Math.round(r.width)}x${Math.round(r.height)}`;
+            const st = getComputedStyle(n);
+            styleStr = `${st.display}/${st.visibility}/op${st.opacity}`;
+          } catch {}
+          const role = n.getAttribute('role') || '';
+          const txt = sanitizeDebugText(normalizeUiText(n.textContent).slice(0, 24), 24);
+          return `${n.tagName.toLowerCase()}${role ? `[${role}]` : ''}(${rectStr},${styleStr})${txt ? `「${txt}」` : ''}`;
+        })
+        .filter(Boolean)
+        .join('；');
+
+    // 只使用真正的 <main>/[role="main"] 做內外分流；若頁面沒有 <main> 則傳 null，絕不用 document.body 誤把所有浮層算進「貼文」
+    const realMain = document.querySelector('main, [role="main"]');
     const plan = buildMenuTriggerPlan(candidates, { isHidden: isDocTrulyHidden() });
     const skipSameCandidateRetry = new Map();
     let lastMenuSummary = '';
@@ -4104,6 +4203,15 @@
         if (fresh[step.candidateIdx]) ({ el, strategy } = fresh[step.candidateIdx]);
       }
 
+      // 若前次失敗留下 aria-expanded="true"（例如背景頁 Escape 未關掉），先檢視是否已有選單；若無則先歸零成 false 再正式開啟
+      if (el.isConnected && el.getAttribute('aria-expanded') === 'true') {
+        const preCtrl = resolveAriaControlledRoot(el);
+        const alreadyOpen = matchTargetMenuAction(preCtrl.node ? [preCtrl.node] : [], preCtrl.node);
+        if (alreadyOpen) return { alreadyBlocked: false, strategy, menuRoot: alreadyOpen.root };
+        smartClick(el);
+        await sleep(250);
+      }
+
       const outsideRoots = [];
       const insideRoots = [];
       const buckets = { outside: outsideRoots, inside: insideRoots };
@@ -4119,13 +4227,13 @@
               if (hostEl.contains(node) || addedSet.has(node)) continue;
               if (node.tagName === 'SCRIPT' || node.tagName === 'STYLE' || node.tagName === 'LINK') continue;
               addedSet.add(node);
-              classifyAddedMenuNode(node, main, buckets);
+              classifyAddedMenuNode(node, realMain, buckets);
             }
           }
         });
         clickObserver.observe(document.body, { childList: true, subtree: true });
       }
-      // Menus are portals outside <main>: search those first; in-main additions (lazy-loaded posts) last
+      // Menus are portals outside <main>: search those first; in-main additions last
       const orderedRoots = () => [...insideRoots, ...outsideRoots]; // searched from the end -> outside first
 
       const hiddenAtClick = isDocTrulyHidden();
@@ -4146,7 +4254,13 @@
         const probeMenu = () => {
           const ctrl = resolveAriaControlledRoot(el);
           const roots = ctrl.node ? [...orderedRoots(), ctrl.node] : orderedRoots();
-          return matchTargetMenuAction(roots, ctrl.node);
+          const hit = matchTargetMenuAction(roots, ctrl.node);
+          if (hit) return hit;
+          // 隱藏分頁中剛掛載的浮層可能尚未跑完 Blink layout（rect 0x0 / visibility:hidden）；僅針對剛新增的 roots 放寬一次
+          if (isDocTrulyHidden() && roots.length > 0) {
+            return matchTargetMenuAction(roots, ctrl.node, { allowUnlaidOutWhenHidden: true });
+          }
+          return null;
         };
         found = !clicked ? null : await waitFor(probeMenu, step.waitMs);
         // 若按鈕已從 false 切為 true（React 已開啟狀態）但背景分頁浮層尚在載入，再喚醒一次並補等 1.5 秒
@@ -4174,7 +4288,7 @@
 
       attempts.push(
         `${strategy || '?'}·${step.triggerMode}${clicked ? '' : '·節點已失效'}${hiddenAtClick ? '·背景' : '·前景'}` +
-          `·浮層${outsideRoots.length}/貼文${insideRoots.length}${expNote}${ctrlNote}`
+          `·浮層${outsideRoots.length}/內層${insideRoots.length}${expNote}${ctrlNote}`
       );
       lastMenuAttempts = attempts.slice(-5);
       if (found) return { alreadyBlocked: false, strategy, menuRoot: found.root };
@@ -4187,14 +4301,11 @@
       if (menuItems.length) {
         lastMenuSummary = menuItems.join('、');
       } else if (outsideRoots.length) {
-        lastMenuSummary = outsideRoots
-          .filter((n) => n.isConnected && visible(n, { allowZeroOpacityWhenHidden: true }))
-          .map((n) => normalizeUiText(n.textContent).slice(0, 36))
-          .filter(Boolean)
-          .slice(0, 3)
-          .join('、');
+        lastMenuSummary = describeAddedNodes(outsideRoots);
       } else if (ctrlInfo.node && ctrlInfo.node.isConnected) {
-        lastMenuSummary = normalizeUiText(ctrlInfo.node.textContent).slice(0, 60);
+        lastMenuSummary = describeAddedNodes([ctrlInfo.node]);
+      } else if (insideRoots.length) {
+        lastMenuSummary = `內層:${describeAddedNodes(insideRoots)}`;
       }
 
       if (outsideRoots.length > 0 || menuItems.length > 0 || expAfter === 'true' || getTopMenu() || getTopDialog()) {
@@ -4207,7 +4318,7 @@
 
     const anyHidden = attempts.some((a) => a.includes('·背景')) || isDocTrulyHidden();
     const bgHint = anyHidden
-      ? `；背景分頁，shim=${isPageShimInstalled() ? '已安裝' : '未安裝'}，加速影格 ${readHiddenBoostFrames()}/idle ${readHiddenBoostIdle()}/io ${readHiddenBoostIo()}`
+      ? `；背景分頁，shim=${isPageShimInstalled() ? '已安裝' : '未安裝'}，main=${realMain ? realMain.tagName : 'NONE'}，加速影格 ${readHiddenBoostFrames()}/idle ${readHiddenBoostIdle()}/io ${readHiddenBoostIo()}`
       : '';
     const actionLabel = requiredAction === 'block' ? '封鎖選單' : requiredAction === 'report' ? '檢舉選單' : '檢舉/封鎖選單';
     throw new Error(
@@ -4859,6 +4970,7 @@
               </span>
             </div>
             <label class="trb-switch-row"><span>自動連續處理（含隨機冷卻與熔斷）</span><input type="checkbox" id="trb-auto"></label>
+            <label class="trb-switch-row" id="trb-auto-win-row" title="開一個不搶焦點的獨立小視窗跑佇列（壓在主視窗後面即可，勿最小化），背景穩定度等同前景"><span>獨立小視窗執行（推薦：防背景失靈）</span><input type="checkbox" id="trb-auto-win"></label>
             <div id="trb-auto-locked" class="trb-auto-locked" style="display:none"></div>
             <label class="trb-switch-row" title="若名單備註含「詐騙/垃圾/霸凌/假帳號」等字眼，自動切換對應理由"><span>依備註自動匹配檢舉理由</span><input type="checkbox" id="trb-auto-reason"></label>
           </div>
@@ -5625,6 +5737,14 @@
     panel.querySelector('#trb-step').checked = state.stepMode;
     panel.querySelector('#trb-auto').checked = state.auto;
     panel.querySelector('#trb-auto-reason').checked = state.autoMatchReason;
+    const autoWinRow = panel.querySelector('#trb-auto-win-row');
+    const autoWinInput = panel.querySelector('#trb-auto-win');
+    if (autoWinRow && autoWinInput) {
+      const showWinOpt = canUseDedicatedRunnerWindow() && !IS_RUNNER_WINDOW;
+      autoWinRow.style.display = showWinOpt ? '' : 'none';
+      autoWinInput.checked = state.autoInDedicatedWindow !== false;
+      autoWinInput.disabled = Boolean(state.auto);
+    }
 
     // 自動模式動作：未執行時顯示偏好（autoBlockOnly），執行中顯示並鎖定 autoSession 快照
     const autoLocked = Boolean(state.auto);
@@ -5643,9 +5763,15 @@
         session.mode === 'report_block'
           ? `，理由：${session.autoMatchReason ? '依備註自動匹配（預設 ' : ''}${resolveReason(session.reason).shortLabel}${session.autoMatchReason ? '）' : ''}`
           : '';
-      lockedEl.textContent = isAutoOwnedByOtherTab(state, TAB_SESSION_ID)
-        ? `🔒 其他分頁正在自動執行：${describeAutoMode(session.mode)}${reasonText}（本分頁不受干擾；若要停止或改由本分頁接手，請按「停止自動」）`
-        : `🔒 自動執行中：${describeAutoMode(session.mode)}${reasonText}（僅綁定本分頁，其他分頁不干擾）。按「停止自動」後才能更改`;
+      if (isAutoOwnedByOtherTab(state, TAB_SESSION_ID)) {
+        lockedEl.textContent = session.runnerWindow
+          ? `🔒 獨立小視窗執行中：${describeAutoMode(session.mode)}${reasonText}（原生前景渲染、不干擾本分頁；請勿最小化小視窗，按「停止自動」可一併關閉）`
+          : `🔒 其他分頁正在自動執行：${describeAutoMode(session.mode)}${reasonText}（本分頁不受干擾；若要停止或改由本分頁接手，請按「停止自動」）`;
+      } else {
+        lockedEl.textContent = IS_RUNNER_WINDOW
+          ? `🔒 獨立工作視窗執行中：${describeAutoMode(session.mode)}${reasonText}（請保持此視窗未最小化，可壓在主視窗後方）`
+          : `🔒 自動執行中：${describeAutoMode(session.mode)}${reasonText}（僅綁定本分頁，其他分頁不干擾）。按「停止自動」後才能更改`;
+      }
       lockedEl.style.display = '';
     } else {
       lockedEl.style.display = 'none';
@@ -5732,6 +5858,25 @@
     render();
     msg(state.autoMatchReason ? '已開啟依備註自動匹配理由' : '已關閉依備註自動匹配理由', 'info');
   };
+  const autoWinEl = panel.querySelector('#trb-auto-win');
+  if (autoWinEl) {
+    autoWinEl.onchange = (e) => {
+      if (state.auto) {
+        render();
+        msg('自動執行中，執行視窗設定已鎖定；請先停止自動再更改', 'warn');
+        return;
+      }
+      const checked = Boolean(e.target.checked);
+      saveState((s) => ({ ...s, autoInDedicatedWindow: checked }), { replace: true });
+      render();
+      msg(
+        checked
+          ? '下次開啟自動時將以「獨立小視窗」執行（不搶焦點、接近 100% 穩定）'
+          : '下次開啟自動時將在目前分頁執行',
+        'info'
+      );
+    };
+  }
 
   panel.querySelector('#trb-add-wl-cur').onclick = () => {
     const h = currentHandle();
@@ -6018,6 +6163,7 @@
       userAgent: navigator.userAgent,
       tabId: TAB_ID,
       tabSessionId: TAB_SESSION_ID,
+      isRunnerWindow: IS_RUNNER_WINDOW,
       storageHydrated,
       busy,
       grabbingFans,
@@ -6080,36 +6226,139 @@
   window.addEventListener('pagehide', releaseOwnedTabLock);
   window.addEventListener('beforeunload', releaseOwnedTabLock);
 
-  function setAuto(on, reasonMsg) {
+  function canUseDedicatedRunnerWindow() {
+    return Boolean(
+      HAS_CHROME_STORAGE &&
+        typeof chrome.runtime !== 'undefined' &&
+        typeof chrome.runtime.sendMessage === 'function'
+    );
+  }
+
+  function requestCloseRunnerWindow(delayMs = 0) {
+    if (!canUseDedicatedRunnerWindow()) return;
+    const send = () => {
+      try {
+        chrome.runtime.sendMessage({ type: 'TRB_CLOSE_RUNNER_WINDOW' }, () => {
+          void (chrome.runtime && chrome.runtime.lastError);
+        });
+      } catch {}
+    };
+    if (delayMs > 0) setTimeout(send, delayMs);
+    else send();
+  }
+
+  function setAuto(on, reasonMsg, { keepRunnerWindow = false, forceCurrentTab = false } = {}) {
+    const wasRunnerWindow = Boolean(IS_RUNNER_WINDOW || state.autoSession?.runnerWindow);
     if (!on) {
       pendingJump = null;
       if (busy) {
         clearStepPrompt(false);
         abortActiveRun(reasonMsg || '已停止自動連續模式');
       }
+      const time = new Date().toTimeString().slice(0, 8);
+      const logText = `停止自動連續模式${reasonMsg ? `（${reasonMsg}）` : ''}`;
+      saveState((s) => ({
+        ...s,
+        auto: false,
+        autoSession: null,
+        autoLock: null,
+        logs: [...(s.logs || []), { time, level: 'warn', text: logText }].slice(-MAX_LOGS),
+      }), { replace: true });
+      syncBgKeepAlive();
+      render();
+      msg(reasonMsg || '自動模式已停止', 'warn');
+      if (wasRunnerWindow && !keepRunnerWindow) {
+        requestCloseRunnerWindow(650);
+      }
+      return;
     }
+
+    const useDedicatedWin =
+      !forceCurrentTab &&
+      !IS_RUNNER_WINDOW &&
+      canUseDedicatedRunnerWindow() &&
+      state.autoInDedicatedWindow !== false;
+
+    if (useDedicatedWin) {
+      const curH = currentHandle();
+      const curPending =
+        curH &&
+        isHandleInQueue(curH) &&
+        !getDoneEntry(state.done, curH) &&
+        !isWhitelisted(curH, state.whitelist) &&
+        !isOwnProfilePage(curH)
+          ? curH
+          : '';
+      const targetHandle = curPending || pickNextHandle(state.queue, state.done, state.whitelist, null).handle;
+      if (!targetHandle) {
+        render();
+        msg('佇列中沒有待處理帳號，請先匯入或抓取名單', 'warn');
+        return;
+      }
+
+      const runnerToken = `ts_win_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+      const session = buildAutoSession(state, Date.now(), runnerToken, { runnerWindow: true });
+      const modeText = `：${describeAutoMode(session.mode)}`;
+      const time = new Date().toTimeString().slice(0, 8);
+      saveState((s) => ({
+        ...s,
+        auto: true,
+        autoSession: session,
+        consecutiveFailures: 0,
+        logs: [
+          ...(s.logs || []),
+          { time, level: 'info', text: `開啟自動連續模式${modeText}（獨立小視窗執行，原生前景渲染）` },
+        ].slice(-MAX_LOGS),
+      }), { replace: true });
+      syncBgKeepAlive();
+      render();
+
+      const runnerUrl = buildRunnerWindowUrl(location.origin, targetHandle, runnerToken);
+      msg(`正在背景開啟獨立工作視窗執行${modeText}…`, 'info');
+      try {
+        chrome.runtime.sendMessage(
+          { type: 'TRB_OPEN_RUNNER_WINDOW', url: runnerUrl, ownerTabId: runnerToken },
+          (res) => {
+            const errMsg = chrome.runtime?.lastError?.message || (!res?.ok ? res?.error : '');
+            if (errMsg) {
+              // 獨立視窗建立失敗時平滑降級回本分頁執行
+              setAuto(true, `獨立視窗開啟失敗（${errMsg}），已改由本分頁執行`, { forceCurrentTab: true });
+              return;
+            }
+            msg(
+              reasonMsg ||
+                `已於獨立小視窗開啟自動模式${modeText}（不搶焦點，請勿最小化該小視窗；本分頁可自由瀏覽）`,
+              'ok'
+            );
+          }
+        );
+      } catch (err) {
+        setAuto(true, `獨立視窗開啟失敗（${err.message || err}），已改由本分頁執行`, { forceCurrentTab: true });
+      }
+      return;
+    }
+
     const time = new Date().toTimeString().slice(0, 8);
     // 開啟時快照使用者選擇並綁定目前分頁（TAB_SESSION_ID），直到停止為止；其他 Threads 分頁不介入
     const existingOwnedSession =
       state.auto && isAutoOwnedByTab(state, TAB_SESSION_ID) ? normalizeAutoSession(state.autoSession) : null;
-    const session = on ? existingOwnedSession || buildAutoSession(state, Date.now(), TAB_SESSION_ID) : null;
+    const session =
+      existingOwnedSession || buildAutoSession(state, Date.now(), TAB_SESSION_ID, { runnerWindow: IS_RUNNER_WINDOW });
     const modeText = session ? `：${describeAutoMode(session.mode)}` : '';
-    const logText = on
-      ? `開啟自動連續模式${modeText}（僅綁定本分頁並鎖定至停止）`
-      : `停止自動連續模式${reasonMsg ? `（${reasonMsg}）` : ''}`;
+    const scopeText = IS_RUNNER_WINDOW ? '獨立小視窗執行' : '僅綁定本分頁並鎖定至停止';
+    const logText = `開啟自動連續模式${modeText}（${scopeText}）`;
     saveState((s) => ({
       ...s,
-      auto: on,
+      auto: true,
       autoSession: session,
-      consecutiveFailures: on ? 0 : s.consecutiveFailures,
-      autoLock: !on ? null : s.autoLock,
-      logs: [...(s.logs || []), { time, level: on ? 'info' : 'warn', text: logText }].slice(-MAX_LOGS),
+      consecutiveFailures: 0,
+      logs: [...(s.logs || []), { time, level: 'info', text: logText }].slice(-MAX_LOGS),
     }), { replace: true });
     syncBgKeepAlive();
     render();
     msg(
-      reasonMsg || (on ? `自動模式已開啟${modeText}（僅綁定本分頁，Esc 停）` : '自動模式已停止'),
-      on ? 'info' : 'warn'
+      reasonMsg || `自動模式已開啟${modeText}（${IS_RUNNER_WINDOW ? '獨立小視窗' : '僅綁定本分頁'}，Esc 停）`,
+      'info'
     );
   }
 
@@ -6372,7 +6621,7 @@
         msg(e.message, 'warn');
       } else if (e instanceof RateLimitError) {
         addLog(`⚠ 限流熔斷：${e.message}`, 'err');
-        setAuto(false, `⚠ ${e.message} — 已立即停止自動模式保護帳號！`);
+        setAuto(false, `⚠ ${e.message} — 已立即停止自動模式保護帳號！`, { keepRunnerWindow: true });
       } else if (state.auto) {
         // 失敗也計入冷卻、每小時上限與連敗計數（單次原子寫入）
         const failures = recordDone(h, 'failed', `失敗：${e.message}`, {
@@ -6385,7 +6634,7 @@
         render();
 
         if (failures >= state.maxConsecutiveFailures) {
-          setAuto(false, `⚠ 已連續失敗 ${failures} 次，觸發熔斷並暫停自動模式！`);
+          setAuto(false, `⚠ 已連續失敗 ${failures} 次，觸發熔斷並暫停自動模式！`, { keepRunnerWindow: true });
         } else {
           msg(`${e.message}（連敗 ${failures}/${state.maxConsecutiveFailures}），冷卻後再處理下一個…`, 'err');
           try {
@@ -6646,7 +6895,7 @@
     }
 
     if (pState === 'rate_limited') {
-      setAuto(false, '⚠ 偵測到 Threads 限流提示，已暫停自動模式');
+      setAuto(false, '⚠ 偵測到 Threads 限流提示，已暫停自動模式', { keepRunnerWindow: true });
       return;
     }
 

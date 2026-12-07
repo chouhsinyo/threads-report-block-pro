@@ -120,9 +120,11 @@ function renderPopupState(rawState) {
   if (banner) banner.classList.toggle('is-on', summary.auto);
   const targetEl = document.getElementById('auto-target');
   if (targetEl) {
+    const isRunnerWindow = Boolean(summary.auto && rawState && rawState.autoSession && rawState.autoSession.runnerWindow);
+    const prefix = isRunnerWindow ? '獨立小視窗' : '背景排程';
     targetEl.textContent = summary.activeHandle
-      ? `目前處理中：@${summary.activeHandle}`
-      : '背景自動排程中（冷卻／跳頁待命）';
+      ? `${prefix}處理中：@${summary.activeHandle}`
+      : `${prefix}自動排程中（冷卻／跳頁待命）`;
   }
 }
 

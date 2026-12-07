@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Threads 檢舉＋封鎖小幫手 Pro",
   "short_name": "Threads封鎖Pro",
-  "version": "2.5.5",
+  "version": "2.6.0",
   "description": "Threads 網頁版封鎖＋檢舉輔助工作台（預設只封鎖模式）：支援背景分頁持續執行、MutationObserver 即時偵測、分片低記憶體儲存、一鍵開關、Shadow DOM 隔離介面、白名單與本人保護、風控熔斷與多語系支援。",
   "homepage_url": "https://github.com/chouhsinyo/threads-report-block-pro",
   "minimum_chrome_version": "111",

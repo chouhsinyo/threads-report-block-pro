@@ -1236,7 +1236,7 @@ test('v2.5.3: summarizeAutoLockForDebug redacts handle and handles expiry & tab 
 });
 
 test('v2.5.3: buildDebugReport produces complete schema v2 payload with cross-tab failures, sanitized logs, and zero PII', () => {
-  const now = Date.parse('2026-12-07T06:00:00.000Z');
+  const now = Date.now();
   const session = core.buildAutoSession({ autoBlockOnly: false, reason: 'age', autoMatchReason: false }, now - 60_000, 'ts_owner');
   const st = core.migrateState({
     auto: true,
@@ -1541,6 +1541,76 @@ test('v2.5.5: shouldSkipSameCandidateRetry prevents re-toggling buttons that alr
   assert.equal(core.shouldSkipSameCandidateRetry({ hadPortal: false, expAfter: 'false' }), false);
   assert.equal(core.shouldSkipSameCandidateRetry({ hadPortal: false, expAfter: null }), false);
 });
+
+// ---------------------------------------------------------------------------
+// v2.6.0: Dedicated Runner Window architecture & Part B DOM fixes
+// ---------------------------------------------------------------------------
+test('v2.6.0: buildRunnerWindowUrl and parseRunnerHashToken safely encode/decode local runner tokens without leaking to server', () => {
+  const url = core.buildRunnerWindowUrl('https://www.threads.com', '@Target_User.1', 'ts_win_abc123');
+  assert.equal(url, 'https://www.threads.com/@target_user.1#trb_runner=ts_win_abc123');
+  assert.equal(core.parseRunnerHashToken('#trb_runner=ts_win_abc123'), 'ts_win_abc123');
+  assert.equal(core.parseRunnerHashToken('#foo=1&trb_runner=ts_win_abc123&bar=2'), 'ts_win_abc123');
+  assert.equal(core.parseRunnerHashToken(''), '');
+  assert.equal(core.parseRunnerHashToken('#trb_runner=bad!'), '');
+  // Untrusted origins fall back to https://www.threads.com
+  assert.equal(
+    core.buildRunnerWindowUrl('https://evil.example', 'alice', 'ts_win_1'),
+    'https://www.threads.com/@alice#trb_runner=ts_win_1'
+  );
+  assert.equal(core.buildRunnerWindowUrl('https://www.threads.net', 'alice', 'ts_win_1'), 'https://www.threads.net/@alice#trb_runner=ts_win_1');
+});
+
+test('v2.6.0: autoInDedicatedWindow defaults to true and autoSession.runnerWindow survives meta & debug report round-trip', () => {
+  const popup = require('../extension/popup.js');
+  const base = core.defaultState();
+  assert.equal(base.autoInDedicatedWindow, true);
+
+  const session = core.buildAutoSession({ autoBlockOnly: false, reason: 'age' }, 1000, 'ts_win_r1', { runnerWindow: true });
+  assert.equal(session.runnerWindow, true);
+
+  const st = core.migrateState({ auto: true, autoBlockOnly: false, autoInDedicatedWindow: false, autoSession: session });
+  assert.equal(st.autoInDedicatedWindow, false);
+  assert.equal(st.autoSession.runnerWindow, true);
+
+  const meta = core.extractMetaState(st);
+  assert.equal(meta.autoInDedicatedWindow, false);
+  assert.equal(meta.autoSession.runnerWindow, true);
+
+  const popupSummary = popup.summarizeState(meta);
+  assert.equal(popupSummary.auto, true);
+
+  const dbg = core.buildDebugReport({ state: st, tabSessionId: 'ts_win_r1', isRunnerWindow: true });
+  assert.equal(dbg.tab.isRunnerWindow, true);
+  assert.equal(dbg.tab.isAutoOwnerTab, true);
+  assert.equal(dbg.settings.autoInDedicatedWindow, false);
+  assert.equal(dbg.autoSession.runnerWindow, true);
+});
+
+test('v2.6.0: classifyAddedMenuNode treats BODY fallback as non-main and isVisibilityStyleAllowed supports allowUnlaidOutWhenHidden', () => {
+  const fakeBody = {
+    nodeType: 1,
+    tagName: 'BODY',
+    contains: () => true,
+  };
+  const portal = { nodeType: 1, tagName: 'DIV' };
+  const buckets = { outside: [], inside: [] };
+  assert.equal(core.classifyAddedMenuNode(portal, fakeBody, buckets), 'outside');
+  assert.deepEqual(buckets.outside, [portal]);
+  assert.equal(buckets.inside.length, 0);
+
+  const hiddenVis = { display: 'block', visibility: 'hidden', opacity: '0', pointerEvents: 'auto' };
+  const displayNone = { display: 'none', visibility: 'visible', opacity: '1', pointerEvents: 'auto' };
+  const inertHidden = { display: 'block', visibility: 'hidden', opacity: '0', pointerEvents: 'none' };
+
+  // Foreground never relaxes visibility:hidden even with allowUnlaidOutWhenHidden
+  assert.equal(core.isVisibilityStyleAllowed(hiddenVis, { isDocHidden: false, allowUnlaidOutWhenHidden: true }), false);
+  // Background allows freshly added unlaid-out menu nodes when authorized
+  assert.equal(core.isVisibilityStyleAllowed(hiddenVis, { isDocHidden: true, allowUnlaidOutWhenHidden: true }), true);
+  // Always rejects display:none and pointer-events:none
+  assert.equal(core.isVisibilityStyleAllowed(displayNone, { isDocHidden: true, allowUnlaidOutWhenHidden: true }), false);
+  assert.equal(core.isVisibilityStyleAllowed(inertHidden, { isDocHidden: true, allowUnlaidOutWhenHidden: true }), false);
+});
+
 
 
 

@@ -1,6 +1,6 @@
 {
   "name": "threads-report-block-pro",
-  "version": "2.5.5",
+  "version": "2.6.0",
   "private": true,
   "description": "Threads 檢舉＋封鎖小幫手 Pro — Chrome/Edge MV3 Extension & Tampermonkey Userscript",
   "scripts": {
